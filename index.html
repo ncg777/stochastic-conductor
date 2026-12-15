@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stochastic Conductor</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="conductor.js"></script>
+</head>
+<body>
+<header><div class="wrap head">
+  <div class="brand"><svg width="39" height="34" viewBox="0 0 39 34" aria-hidden="true"><path fill="currentColor" d="M0 29 11 6h6L6 29zm9 3L24 1h6L15 32zm10-4L30 6h6L25 28zm9 0 8-16 3 6-5 10z"/></svg>Stochastic Conductor</div>
+  <nav><button id="perform" class="current" data-icon="wave">Perform</button><button id="configure" data-icon="sliders">Configure</button><button id="lab" data-icon="flask">Lab</button></nav>
+  <div class="actions"><button id="session" data-icon="folder">Session <span data-icon="down"></span></button><button id="help" data-icon="help" aria-label="Help and shortcuts"></button></div>
+</div></header>
+<main class="wrap">
+  <section class="transport panel">
+    <div class="controls"><button id="play" title="Play / pause (Space)" aria-label="Play"></button><button id="stop" title="Stop and rewind" aria-label="Stop" data-icon="stop"></button><button id="record" title="Record symbolic performance" aria-label="Record"><i></i></button></div>
+    <div class="position"><strong id="pos">001 : 01</strong><small>Bar &nbsp; Beat</small></div>
+    <div class="tempo"><button id="minus" aria-label="Slower">−</button><div><input aria-label="Tempo in beats per minute" id="bpm" type="number" min="20" max="140" value="72"><small>BPM</small></div><button id="plus" aria-label="Faster">+</button></div>
+    <div class="meter"><strong>4 / 4</strong><small>Meter</small></div>
+    <div id="status"><i></i><span>Ready</span></div>
+    <div class="volume"><button id="mute" aria-label="Mute master" data-icon="speaker"></button><input aria-label="Volume" id="volume" type="range" value="70"><output id="vol"></output></div>
+  </section>
+  <div class="desk">
+    <div class="left">
+      <section class="scope">
+        <canvas id="field"></canvas>
+        <div class="scopeTop"><small><b></b> Harmonic field</small><small id="voices"></small></div>
+        <div class="harmony"><button id="selectForte" title="Select Forte number"><strong id="forte"></strong> ▾</button><span id="set"></span></div>
+        <div id="pitches"></div>
+        <div class="scopeBottom"><span id="transition">Initial state</span><span id="counter"></span></div>
+        <div id="steps"></div>
+      </section>
+      <div class="moves"><h2>Next moves</h2><div><button id="back" title="Return to previous state" aria-label="Back" data-icon="back"></button><button id="hold" data-icon="hold">Hold</button><button id="shuffle" data-icon="shuffle">Resample</button></div></div>
+      <div id="cards"></div>
+    </div>
+    <aside>
+      <section class="panel orchestra">
+        <div class="sectionTitle"><h2>Orchestra</h2><button id="edit" data-icon="sliders" aria-label="Configure orchestra"></button></div>
+        <div id="groups"></div>
+      </section>
+      <section class="panel evolution">
+        <div class="sectionTitle"><h2>Evolution</h2><button id="auto" role="switch" aria-checked="true">Auto <i></i></button></div>
+        <div class="setting"><label for="model">Model</label><select id="model"><option>Boltzmann</option><option>Uniform</option><option>Continuity</option></select></div>
+        <div class="setting"><label for="rate">Decision interval</label><select id="rate"><option value="1">1 bar</option><option value="2">2 bars</option><option value="4" selected>4 bars</option><option value="8">8 bars</option><option value="16">16 bars</option></select></div>
+        <div class="setting"><label for="explore">Exploration</label><output id="percent"></output></div>
+        <input type="range" id="explore" value="42">
+      </section>
+    </aside>
+  </div>
+  <footer><span id="foot"></span><button id="keys" data-icon="keys">Keyboard shortcuts</button></footer>
+</main>
+<dialog><div class="sectionTitle"><h2 id="heading"></h2><button id="close" aria-label="Close" data-icon="close"></button></div><div id="content"></div></dialog>
+<div id="toast" role="status"></div>
+</body></html>

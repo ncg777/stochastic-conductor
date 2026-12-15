@@ -1,0 +1,13 @@
+{
+  "name": "stochastic-conductor",
+  "private": true,
+  "scripts": {
+    "build": "tsc && node build.cjs",
+    "test": "npm run build && node --test tests/*.mjs",
+    "catalogue": "node catalogue.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "ultra-mega-enumerator": "2026.8.25"
+  }
+}

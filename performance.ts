@@ -1,0 +1,132 @@
+namespace SC {
+  export const versions={version:2,planner:2,random:1,models:1}
+  export interface Fork {id:number;parent:number;score:Score;title:string}
+  export const barSeed=(seed:number,n:number)=>(seed+Math.imul(n,2654435761))>>>0
+  // Scores are shared by the recording, proposals and history. Freeze each only once.
+  function immutable<T>(x:T):T{
+    if(x&&typeof x==="object"&&!Object.isFrozen(x)){
+      Object.freeze(x)
+      for(const value of Object.values(x))immutable(value)
+    }
+    return x
+  }
+  export class Conductor {
+    private pending?:Move
+    private learnPending=false
+    configureLearning(p:Preferences){
+      if(!preferencesOK(p))throw Error("Invalid preferences")
+      this.preferences=structuredClone(p)
+      this.resample()
+    }
+    private hold=false
+    private age=0
+    private bar=0
+    private revision=0
+    private memory:Memory={}
+    private move="Initial state"
+    private result:ReturnType<typeof propose>
+    private forks:Fork[]
+    private cursor=0
+    constructor(private score=initial(),private seed=777,private past:Score[]=[],private round=0,
+      private model:Model="Boltzmann",private explore=42,private settings=defaults,forks?:Fork[],cursor=0,private preferences=neutral()){
+      this.forks=forks??[{id:0,parent:-1,score,title:this.move}]
+      this.cursor=cursor
+      this.result=this.generate()
+    }
+    get snapshot(){
+      const {score,pending,hold,age,bar,move,round,past,result,revision,seed,forks,cursor,memory}=this
+      return immutable({preferences:structuredClone(this.preferences),score,pending,hold,age,bar,move,round,past:past.slice(),result,revision,seed,forks:forks.slice(),cursor,memory} as const)
+    }
+    private generate():ReturnType<typeof propose>{
+      try{
+        return propose(this.score,(this.seed+Math.imul(this.round,7919))>>>0,this.past,this.model,this.explore,this.settings,this.revision,this.preferences)
+      }catch{
+        return {pool:[],choices:[],rejected:{"Model failed":1}}
+      }
+    }
+    resample(model=this.model,explore=this.explore,settings=this.settings){
+      this.model=model;this.explore=explore;this.settings=settings
+      this.cancel()
+      this.round++;this.revision++
+      this.result=this.generate()
+    }
+    private path:Move[]=[]
+    private wait=false
+    follow(path:Move[],wait:boolean){
+      if(path.length>7||path.some(m=>!valid(m.score)))throw Error("Invalid continuation")
+      this.path=path.slice();this.wait=wait
+    }
+    cancel(){this.learnPending=false;this.pending=undefined;this.path=[];this.wait=false}
+    toggleHold(){this.hold=!this.hold;if(this.hold)this.cancel()}
+    resetAge(){this.age=0}
+    rewind(){this.age=this.bar=0;this.memory={};this.cancel()}
+    choose(m:Move,live:boolean){
+      if(m.revision!==undefined&&m.revision!==this.revision||!valid(m.score))return false
+      this.path=[];this.wait=false
+      this.learnPending=this.preferences.enabled&&this.result.choices.includes(m)
+      if(live)this.pending=this.pending===m?undefined:m
+      else this.commit(m)
+      if(!this.pending)this.learnPending=false
+      return true
+    }
+    private commit(m:Move){
+      if(this.learnPending){
+        this.preferences.counts[m.family]=Math.min(9999,this.preferences.counts[m.family]+1)
+        this.learnPending=false
+      }
+      if(m.title==="Back")this.past.pop()
+      else {this.past.push(this.score);if(this.past.length>128)this.past.shift()}
+      const origin=this.forks.find(f=>f.score===m.score)
+      const id=this.forks.at(-1)!.id+1
+      this.forks.push({id,parent:origin?.id??this.cursor,title:m.title,score:m.score})
+      if(this.forks.length>128)this.forks.shift()
+      this.cursor=id
+      this.score=m.score;this.move=m.title;this.age=0
+      this.resample()
+    }
+    advance(auto:boolean,rate:number,bpm:number,mix:number[],editing=false):Bar{
+      if(editing){ /* freeze pending decisions while editing */ }
+      else if(this.wait)this.wait=false
+      else if(this.pending||this.path.length){
+        const move=this.pending??this.path.shift()!
+        const rest=this.path
+        this.commit(move)
+        this.path=rest
+      }
+      else if(!this.hold&&auto&&this.age>=rate&&this.result.choices.length)
+        this.commit(sample(this.result.choices,random(this.seed^Math.imul(this.bar,104729))))
+      const b={score:this.score,window:this.bar,seed:barSeed(this.seed,++this.bar),bpm,move:this.move,mix,memory:this.memory}
+      this.memory=renderWindow(b).memory
+      this.age++
+      return b
+    }
+  }
+  export function previewBars(scores:Score[],seed:number,bar:number,bpm:number,mix:number[],memory:Memory){
+    return scores.slice(0,8).map((score,i)=>{
+      const b={score,seed:barSeed(seed,bar+i+1),window:bar+i,bpm,mix,memory,move:"Preview"}
+      memory=renderWindow(b).memory
+      return b
+    })
+  }
+  export function memoryOK(m:Memory|undefined){
+    return m===undefined||!!m&&typeof m==="object"&&!Array.isArray(m)&&Object.keys(m).length<=16&&
+      Object.entries(m).every(([k,v])=>int(+k,1,1000000)&&Array.isArray(v)&&v.length<=48&&v.every(e=>
+        e&&Number.isFinite(e.beat)&&e.beat>=0&&e.beat<4&&int(e.pitch,0,127)&&Number.isFinite(e.length)&&e.length>0&&e.length<=4))
+  }
+  export function migrate(d:any){
+    if(d.version===1){
+      for(const score of [d.score,...d.past,...d.tape.map((b:Bar)=>b.score)]){
+        score.groups.forEach((g:Group,i:number)=>g.players.forEach((p,j)=>p.id=1+i*5+j))
+      }
+      for(const b of d.tape)b.legacy=true
+      Object.assign(d,versions,{settings:{...defaults}})
+    }
+    d.preferences??=neutral()
+    if(!preferencesOK(d.preferences))throw Error('Invalid preference counts')
+    if(Object.entries(versions).some(([k,v])=>d[k]!==v)||!settingsOK(d.settings))throw Error("Unsupported version")
+    if(d.forks!==undefined&&(!Array.isArray(d.forks)||!int(d.forks.length,1,128)||!d.forks.every((f:Fork,i:number)=>
+      valid(f.score)&&int(f.id,0,Number.MAX_SAFE_INTEGER)&&int(f.parent,-1,f.id-1)&&(!i||d.forks[i-1].id<f.id)&&typeof f.title==="string"&&f.title.length<=64)
+      ||d.cursor!==d.forks.at(-1).id))throw Error("Invalid history")
+    return d
+  }
+}

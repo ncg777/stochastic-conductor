@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "none", "strict": true, "declaration": true,
+    "outFile": "conductor.js", "noEmitOnError": true
+  },
+  "files": ["catalogue.ts","score.ts","harmony.ts","planner.ts","branches.ts","performance.ts","sound.ts","extensions.ts","display.ts","controls.ts","app.ts"]
+}
+
