@@ -28,6 +28,15 @@ namespace SC {
     if(!row||extra!==undefined||t!==undefined&&!/^(0?[0-9]|1[01])$/.test(t))return
     return row[2].map(x=>mod(x+Number(t||0))).sort((a,b)=>a-b)
   }
+  const byVector=new Map<string,number[][]>()
+  for(const {pcs,iv} of sets.values()){
+    if(!byVector.has(iv))byVector.set(iv,[])
+    byVector.get(iv)!.push(pcs)
+  }
+  export function relatedZ(pcs:number[]){
+    const {iv,id}=forte(pcs)
+    return byVector.get(iv)!.filter(x=>forte(x).id.replace(/[AB]$/,"")!==id.replace(/[AB]$/,""))
+  }
   export function related(pcs:number[],mode:string){
     const a=mask(pcs), source=forte(pcs)
     return [...sets].filter(([b,target])=>{

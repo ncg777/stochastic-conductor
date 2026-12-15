@@ -229,3 +229,29 @@ summary{cursor:pointer;font-weight:600}
  .harmony span{font-size:13px}
  #pitches span{padding:3px;min-width:23px}
 }
+[hidden]{display:none!important}
+.midiStrip{display:flex;align-items:center;flex-wrap:wrap;gap:8px;background:#fffefa;border:1px solid var(--line);margin-top:14px;padding:7px 12px;border-radius:14px}
+.midiStrip span,#portState,#order,#formula{font:13px var(--mono);overflow-wrap:anywhere}
+#midiInfo{margin-left:auto}
+#panic{color:#aa371c;background:#ffebe4}
+#tree,#form{background:var(--paper)}
+#timeline,.treeGrid,#bookmarks{display:flex;gap:6px}
+#timeline span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:14px 6px;border-radius:8px;font-weight:600}
+.sceneRow{border-left:5px solid;padding:8px;background:var(--paper);border-radius:8px}
+.sceneRow label{flex-direction:column;align-items:start}
+#bookmarks{flex-wrap:wrap}
+.treeRoot{background:var(--ink);color:white;border-radius:9px;margin:16px auto 0;padding:12px;text-align:center;font:16px var(--mono)}
+.treeGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.treeGrid>div:before{content:"";height:18px;width:2px;background:#aaa;display:block;margin:auto}
+.branchNode{background:var(--branch);display:block;text-align:left;width:100%;padding:10px;font-size:12px;overflow-wrap:anywhere}
+.branchNode b{display:block;font:600 14px var(--mono);margin-bottom:5px}
+.branchNode.selected{box-shadow:inset 0 0 0 2px var(--ink)}
+.twigs{border-left:2px solid var(--branch);margin-left:10px;padding-left:9px}
+.twigs button{position:relative;margin-top:7px;background:color-mix(in srgb,var(--branch) 35%,white)}
+.twigs button:before{content:"";position:absolute;width:10px;height:2px;background:var(--branch);left:-10px;top:50%}
+.branchNode:hover{filter:brightness(.95);background:var(--branch)}
+#permutations{padding:8px 12px;background:var(--paper);border-radius:10px}
+#rank{width:160px}
+#ports select{max-width:220px}
+#order{display:block;line-height:1.6}
+@media(max-width:600px){.treeGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.midiStrip span{font-size:11px}.sceneRow label{flex:1}#midiInfo{margin-left:0}}

@@ -1,10 +1,11 @@
 namespace SC {
   export const notes = "C C♯ D E♭ E F F♯ G A♭ A B♭ B".split(" ")
   export const roles = ["Drone","Chords","Arpeggio","Melody","Pulse","Texture"] as const
-  export const patches = ["Velvet","Reed","Glass","Mallet","Sub","Dust","Air","Pluck"] as const
+  export const patches = ["Velvet","Reed","Glass","Mallet","Sub","Dust","Air","Pluck","Prism","Orbit"] as const
   export type Patch = typeof patches[number]
   export interface Player {
     id?:number
+    channel?:number
     rhythm?:Rhythm
     source?:number
     relation?:Relation
@@ -19,7 +20,7 @@ namespace SC {
   export interface Group {parent?:number; bits?:number; name:string; level:number; activity:number; players:Player[]}
   export interface Score {pcs:number[]; groups:Group[]}
   export interface Bar {legacy?:boolean;window?:number; memory?:Memory; score:Score; seed:number; bpm:number; move:string; mix:number[]}
-  export interface Event {beat:number; length:number; pitch:number; patch:Patch; gain:number; group:number; pan:number}
+  export interface Event {channel?:number; beat:number; length:number; pitch:number; patch:Patch; gain:number; group:number; pan:number}
   export const mod = (x:number,n=12) => ((x%n)+n)%n
   export const clamp = (x:number,min:number,max:number) => Math.max(min,Math.min(max,x))
   export function random(seed:number) {
@@ -51,7 +52,7 @@ namespace SC {
       s.pcs.every((x,i)=>int(x,0,11)&&(!i||x>s.pcs[i-1]))&&
       Array.isArray(s.groups)&&s.groups.length===4&&s.groups.every(g=>g&&nameOK(g.name)&&
         int(g.level,0,100)&&int(g.activity,20,100)&&Array.isArray(g.players)&&int(g.players.length,1,4)&&
-        g.players.every(p=>p&&nameOK(p.name)&&roles.includes(p.role)&&patches.includes(p.patch)&&
+        g.players.every(p=>p&&int(p.channel??0,0,16)&&nameOK(p.name)&&roles.includes(p.role)&&patches.includes(p.patch)&&
           int(p.octave,2,6)&&typeof p.enabled==="boolean"&&Array.isArray(p.pattern)&&
           int(p.pattern.length,1,16)&&new Set(p.pattern).size===p.pattern.length&&p.pattern.every(x=>int(x,0,15))))&&
       s.groups.flatMap(g=>g.players).filter(p=>p.enabled).length>=2 && validArrangement(s)

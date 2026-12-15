@@ -1,5 +1,20 @@
 # Stochastic Conductor — architecture and roadmap
 
+## Milestones 6–14
+
+[MILESTONES.md](MILESTONES.md) tracks the delivered scope, further acceptance targets and controls. The original phase 1–5 design remains below.
+
+| Module | Responsibility |
+| --- | --- |
+| [midi.ts](midi.ts) | MIDI permissions and ports, mapping, cancellable packet queue, clock transmission and SMF serialization |
+| [permutations.ts](permutations.ts) | Bijection validation, polynomial sampling, mapping editor and shared onset transformation |
+| [form.ts](form.ts) | Multiset ranking, balanced allocation, scene scheduling and independent seeded section variations |
+| [performance.ts](performance.ts) | Manual and path precedence, scene entry, form position and recording of realized sections |
+| [branches.ts](branches.ts) | Polynomial, Z-relation and partition proposals, Novelty scoring and optional pairwise learning |
+| [app.ts](app.ts) | Two-generation tree, bookmarks, form editor, MIDI routing and persistence |
+
+Session schema 2 adds optional form, bookmarks, MIDI note mappings, channel assignments and preference coefficients. Absent fields use compatible defaults. Audio devices are never auto-selected on load. Recorded notes are regenerated from the realized bar score. Changes to the proposal pool can change future branches from a previously saved seed.
+
 ## Current implementation
 
 The Web Audio instrument runs from disk with no runtime network dependencies. TypeScript compiles a classic script. [build.cjs](build.cjs) wraps the engine in a factory so a Blob Worker and the UI can instantiate the same implementations without fetching modules. Keep [app.ts](app.ts) last in [tsconfig.json](tsconfig.json). The generated [conductor.d.ts](conductor.d.ts) publishes the SC namespace contracts. The original roadmap and acceptance criteria follow this implementation report.
@@ -18,7 +33,7 @@ Session schema 2 pins planner 2, random generator 1 and model registry 1. Versio
 
 Uniform assigns equal weight. Boltzmann uses the initial operator cost. Continuity sums weighted symmetric nearest pitch and onset distances, octave movement, texture changes, recent pitch-set repetition and an inverse common-tone term. Boltzmann and Continuity use exp(−cost/T) with T = 0.07 + 0.0093 × exploration. Shortlisting prefers different families and discounts repeated pitch sets. Auto probabilities are conditional on that shortlist. Lab simulations repeat 1,000 seeded draws on the displayed shortlist.
 
-Learning defaults off. Only a committed manual card increments a family count. Continuity adds 0.25 × (largest count − family count) / (4 + total counts) to its cost. Counts travel with session JSON and can be erased. Personality files store the model, exploration and constraints independently of learning or patches.
+Learning defaults off. Only a committed manual card increments a family count and trains the pairwise ranker detailed in the milestones. Continuity adds 0.25 × (largest count − family count) / (4 + total counts) to its cost. Counts travel with session JSON and can be erased. Personality files store the model, exploration and constraints independently of learning or patches.
 
 ### 3. Harmony, allocation and windows
 

@@ -362,7 +362,7 @@ var SC;
 (function (SC) {
     SC.notes = "C C♯ D E♭ E F F♯ G A♭ A B♭ B".split(" ");
     SC.roles = ["Drone", "Chords", "Arpeggio", "Melody", "Pulse", "Texture"];
-    SC.patches = ["Velvet", "Reed", "Glass", "Mallet", "Sub", "Dust", "Air", "Pluck"];
+    SC.patches = ["Velvet", "Reed", "Glass", "Mallet", "Sub", "Dust", "Air", "Pluck", "Prism", "Orbit"];
     SC.mod = (x, n = 12) => ((x % n) + n) % n;
     SC.clamp = (x, min, max) => Math.max(min, Math.min(max, x));
     function random(seed) {
@@ -396,7 +396,7 @@ var SC;
             s.pcs.every((x, i) => SC.int(x, 0, 11) && (!i || x > s.pcs[i - 1])) &&
             Array.isArray(s.groups) && s.groups.length === 4 && s.groups.every(g => g && nameOK(g.name) &&
             SC.int(g.level, 0, 100) && SC.int(g.activity, 20, 100) && Array.isArray(g.players) && SC.int(g.players.length, 1, 4) &&
-            g.players.every(p => p && nameOK(p.name) && SC.roles.includes(p.role) && SC.patches.includes(p.patch) &&
+            g.players.every(p => p && SC.int(p.channel ?? 0, 0, 16) && nameOK(p.name) && SC.roles.includes(p.role) && SC.patches.includes(p.patch) &&
                 SC.int(p.octave, 2, 6) && typeof p.enabled === "boolean" && Array.isArray(p.pattern) &&
                 SC.int(p.pattern.length, 1, 16) && new Set(p.pattern).size === p.pattern.length && p.pattern.every(x => SC.int(x, 0, 15)))) &&
             s.groups.flatMap(g => g.players).filter(p => p.enabled).length >= 2 && SC.validArrangement(s);
@@ -439,6 +439,17 @@ var SC;
         return row[2].map(x => SC.mod(x + Number(t || 0))).sort((a, b) => a - b);
     }
     SC.parseForte = parseForte;
+    const byVector = new Map();
+    for (const { pcs, iv } of SC.sets.values()) {
+        if (!byVector.has(iv))
+            byVector.set(iv, []);
+        byVector.get(iv).push(pcs);
+    }
+    function relatedZ(pcs) {
+        const { iv, id } = SC.forte(pcs);
+        return byVector.get(iv).filter(x => SC.forte(x).id.replace(/[AB]$/, "") !== id.replace(/[AB]$/, ""));
+    }
+    SC.relatedZ = relatedZ;
     function related(pcs, mode) {
         const a = SC.mask(pcs), source = SC.forte(pcs);
         return [...SC.sets].filter(([b, target]) => {
@@ -488,7 +499,7 @@ var SC;
 })(SC || (SC = {}));
 var SC;
 (function (SC) {
-    SC.rhythms = ["Pattern", "Euclidean", "Walsh", "Sparse", "Free"];
+    SC.rhythms = ["Pattern", "Euclidean", "Walsh", "Sparse", "Free", "Polynomial"];
     SC.relations = ["Imitation", "Canon", "Response"];
     SC.musicians = (s) => s.groups.flatMap(g => g.players);
     function identify(s) {
@@ -512,6 +523,8 @@ var SC;
         for (const p of players) {
             const r = p.rhythm;
             if (r !== undefined && (!r || !SC.rhythms.includes(r.kind) || !SC.int(r.period, 1, 64) || !SC.int(r.amount, 1, r.period)))
+                return false;
+            if (r?.kind === "Polynomial" && !SC.polynomial(r.period, r.coefficients ?? [0, 1]))
                 return false;
             if (p.source !== undefined && (!ids.has(p.source) || !SC.relations.includes(p.relation) || typeof p.delayed !== "boolean"))
                 return false;
@@ -539,10 +552,15 @@ var SC;
         const r = p.rhythm;
         if (!r || r.kind === "Pattern")
             return [...p.pattern].sort((a, b) => a - b);
+        const hits = r.kind === "Polynomial" ? new Set(SC.polynomial(r.period, r.coefficients ?? [0, 1]).slice(0, r.amount)) : undefined;
         const steps = [];
         for (let i = 0; i < 16; i++) {
             const x = (window * 16 + i) % r.period;
-            if (r.kind === "Free") {
+            if (hits) {
+                if (hits.has(x))
+                    steps.push(i);
+            }
+            else if (r.kind === "Free") {
                 if (rng() < r.amount / r.period)
                     steps.push(i + rng() * .97);
             }
@@ -580,7 +598,7 @@ var SC;
             const rng = SC.random(seed ^ Math.imul(id, 0x9e3779b9));
             const emit = (beat, length, pitch) => {
                 track.push({ beat, length, pitch });
-                out.push({ beat, length, pitch, patch: p.patch, group: i, pan: [-.34, .36, .04, -.12][i] + (j % 2 ? .13 : -.13),
+                out.push({ ...(legacy ? {} : { channel: p.channel ?? (i * 4 + j + 1) }), beat, length, pitch, patch: p.patch, group: i, pan: [-.34, .36, .04, -.12][i] + (j % 2 ? .13 : -.13),
                     gain: g.level / 100 * (.72 + .28 * rng()) * (beat % 1 ? .78 : 1) * (p.role === "Chords" ? .54 : 1) });
             };
             if (p.source !== undefined) {
@@ -627,10 +645,267 @@ var SC;
 })(SC || (SC = {}));
 var SC;
 (function (SC) {
+    // Lexicographic rank/unrank of words with a fixed multiplicity per symbol.
+    SC.factorial = (n) => n <= 1 ? 1 : n * SC.factorial(n - 1);
+    function wordCount(counts) {
+        return counts.reduce((n, k) => n / SC.factorial(k), SC.factorial(counts.reduce((a, b) => a + b, 0)));
+    }
+    SC.wordCount = wordCount;
+    function wordAt(counts, rank) {
+        if (!SC.int(rank, 0, wordCount(counts) - 1))
+            throw RangeError("Word rank");
+        if (counts.every(x => x === 1)) {
+            const digits = counts.map((_, i) => i), order = [];
+            while (digits.length) {
+                const block = SC.factorial(digits.length - 1);
+                order.push(digits.splice(Math.floor(rank / block), 1)[0]);
+                rank %= block;
+            }
+            return order;
+        }
+        const left = counts.slice(), word = [];
+        while (left.some(Boolean)) {
+            for (let i = 0; i < left.length; i++) {
+                if (!left[i])
+                    continue;
+                left[i]--;
+                const size = wordCount(left);
+                if (rank < size) {
+                    word.push(i);
+                    break;
+                }
+                rank -= size;
+                left[i]++;
+            }
+        }
+        return word;
+    }
+    SC.wordAt = wordAt;
+    function wordRank(word, counts) {
+        const left = counts.slice();
+        let rank = 0;
+        for (const letter of word) {
+            if (!left[letter])
+                throw RangeError("Unexpected symbol");
+            for (let i = 0; i < letter; i++)
+                if (left[i]) {
+                    left[i]--;
+                    rank += wordCount(left);
+                    left[i]++;
+                }
+            left[letter]--;
+        }
+        if (left.some(Boolean))
+            throw RangeError("Incomplete word");
+        return rank;
+    }
+    SC.wordRank = wordRank;
+    SC.balanced = (n) => [0, 1, 2, 3].map(i => Math.floor((n + 3 - i) / 4));
+    function partition(s, rank) {
+        const word = wordAt(SC.balanced(s.pcs.length), rank);
+        s.groups.forEach((g, i) => g.bits = SC.mask(s.pcs.filter((_, j) => word[j] === i)));
+    }
+    SC.partition = partition;
+    function permuteSteps(g, rank) {
+        SC.mapPattern(g, wordAt(Array(16).fill(1), rank));
+    }
+    SC.permuteSteps = permuteSteps;
+    SC.motions = ["Static", "Phase", "Register", "Density", "Walsh", "Euclidean", "Lehmer", "Polynomial"];
+    function emptyForm() {
+        return { enabled: false, loop: true, scenes: [], rules: Array.from({ length: 4 }, () => ({ kind: "Static", every: 4, chance: 100 })) };
+    }
+    SC.emptyForm = emptyForm;
+    function formOK(f) {
+        return !!f && typeof f.enabled === "boolean" && typeof f.loop === "boolean" && Array.isArray(f.scenes) &&
+            SC.int(f.scenes.length, 0, 32) && f.scenes.every(x => x && typeof x.name === "string" && x.name.trim() && x.name.length <= 24 &&
+            typeof x.forte === "string" && x.forte.length <= 16 && (!x.forte || SC.parseForte(x.forte)?.length) &&
+            SC.int(x.bars, 1, 1024) && (x.bpm === 0 || SC.int(x.bpm, 20, 140)) && SC.int(x.density, 1, 150)) &&
+            Array.isArray(f.rules) && f.rules.length === 4 && f.rules.every(x => x && SC.motions.includes(x.kind) && SC.int(x.every, 1, 128) && SC.int(x.chance, 0, 100));
+    }
+    SC.formOK = formOK;
+    function sceneAt(form, position) {
+        const length = form.scenes.reduce((n, x) => n + x.bars, 0);
+        if (!form.enabled || !length)
+            return;
+        let offset = form.loop ? position % length : position;
+        for (const scene of form.scenes) {
+            if (offset < scene.bars)
+                return { scene, offset };
+            offset -= scene.bars;
+        }
+    }
+    SC.sceneAt = sceneAt;
+    // Overlay local decisions without contaminating the conductor's score or undo history.
+    function orchestrate(score, f, pos, seed) {
+        if (!f.enabled)
+            return score;
+        const s = structuredClone(score), scene = sceneAt(f, pos)?.scene;
+        s.groups.forEach((g, i) => {
+            const rule = f.rules[i], epoch = Math.floor(pos / rule.every);
+            const rng = SC.random(seed ^ Math.imul(epoch + 1, 0x9e3779b9) ^ Math.imul(i + 1, 7919));
+            if (rng() * 100 < rule.chance) {
+                const shift = 1 + Math.floor(15 * rng());
+                if (rule.kind === "Polynomial")
+                    SC.mapPattern(g, SC.polynomial(16, SC.randomPolynomial(16, rng)));
+                if (rule.kind === "Lehmer")
+                    permuteSteps(g, Math.floor(rng() * SC.factorial(16)));
+                if (rule.kind === "Density")
+                    g.activity = 20 + Math.floor(81 * rng());
+                for (const p of g.players) {
+                    if (p.source)
+                        continue;
+                    switch (rule.kind) {
+                        case "Phase":
+                            p.pattern = p.pattern.map(x => SC.mod(x + shift, 16)).sort((a, b) => a - b);
+                            break;
+                        case "Register":
+                            p.octave = SC.clamp(p.octave + (shift % 2 ? 1 : -1), 2, 6);
+                            break;
+                        case "Walsh":
+                        case "Euclidean":
+                            p.rhythm = { kind: rule.kind, period: 16, amount: shift };
+                            break;
+                    }
+                }
+            }
+            if (scene)
+                g.activity = SC.clamp(Math.round(g.activity * scene.density / 100), 20, 100);
+        });
+        return s;
+    }
+    SC.orchestrate = orchestrate;
+    function destination(s, scene) {
+        const next = structuredClone(s);
+        if (scene.forte) {
+            SC.changeField(next, SC.parseForte(scene.forte));
+            if (!SC.valid(next))
+                SC.redistribute(next, "All");
+        }
+        return { score: next, family: 0, title: "Scene · " + scene.name, detail: scene.forte, weight: 1, cost: 0 };
+    }
+    SC.destination = destination;
+})(SC || (SC = {}));
+var SC;
+(function (SC) {
+    // Coefficients are constant first. Reduce before multiplying to keep arithmetic exact.
+    function polynomial(n, coefficients) {
+        if (!SC.int(n, 1, 4096) || !Array.isArray(coefficients) || !SC.int(coefficients.length, 1, 64) ||
+            !coefficients.every(Number.isSafeInteger))
+            return;
+        const a = coefficients.map(x => SC.mod(x, n));
+        const order = Array.from({ length: n }, (_, x) => a.reduceRight((v, c) => (v * x + c) % n, 0));
+        if (new Set(order).size === n)
+            return order;
+    }
+    SC.polynomial = polynomial;
+    function coefficients(text) {
+        if (!/^[+-]?\d+(?:(?:\s*,\s*|\s+)[+-]?\d+)*$/.test(text.trim()))
+            return [];
+        return text.trim().split(/[\s,]+/).map(Number);
+    }
+    SC.coefficients = coefficients;
+    function randomPolynomial(n, rng) {
+        // Prefer genuinely non-affine functions when the modulus admits them.
+        // An odd linear coefficient and even higher coefficients give an odd
+        // divided difference, hence injectivity modulo every power of two.
+        if (n === 16)
+            return [Math.floor(16 * rng()), 1 + 2 * Math.floor(8 * rng()), 2 + 4 * Math.floor(4 * rng())];
+        let fallback = [1, 1];
+        for (let i = 0; i < 96; i++) {
+            const a = Array.from({ length: 4 }, () => Math.floor(rng() * n));
+            const p = polynomial(n, a);
+            if (!p || p.every((y, x) => x === y))
+                continue;
+            if (p.some((y, x) => y !== SC.mod(p[0] + x * (p[1] - p[0]), n)))
+                return a;
+            fallback = a;
+        }
+        return fallback;
+    }
+    SC.randomPolynomial = randomPolynomial;
+    function mapPattern(g, order) {
+        for (const p of g.players)
+            if (!p.source && (!p.rhythm || p.rhythm.kind === "Pattern"))
+                p.pattern = p.pattern.map(x => order[x]).sort((a, b) => a - b);
+    }
+    SC.mapPattern = mapPattern;
+    function permutationPanel(s, refresh) {
+        SC.$("permutations").innerHTML = `<details><summary>Permutations · polynomial, Lehmer and partition rank</summary>
+      <div class="config">
+      <select aria-label="Permutation target" id="domain"><option>Rhythm</option><option>Pitch classes</option><option>Allocation columns</option><option>Allocation rows</option></select>
+      <select aria-label="Section" id="section"><option value="-1">All sections</option></select>
+      <select aria-label="Permutation method" id="algorithm"><option>Polynomial</option><option>Lehmer</option></select>
+      <label id="coeffLabel">Coefficients <input type="text" id="poly" value="0 1 2"></label>
+      <label id="rankLabel" hidden>Rank <input type="number" id="rank" min="0" value="0"></label>
+      <button class="plain" id="randomPoly">Draw</button></div>
+      <p id="formula"></p><output id="order"></output>
+      <div class="actions"><button class="primary" id="transform">Apply to draft</button></div>
+      <p>Enter integer coefficients, constant first. Position x moves to P(x) mod n. Rhythm affects independent stored patterns. For other lengths use Polynomial in a musician’s timing controls.</p>
+      </details>`;
+        const section = SC.$("section");
+        s.groups.forEach((g, i) => section.add(new Option(g.name, String(i))));
+        const domain = () => SC.input("domain").value;
+        const n = () => domain() === "Rhythm" ? 16 : domain() === "Pitch classes" ? 12 : domain() === "Allocation rows" ? 4 : s.pcs.length;
+        const isPoly = () => SC.input("algorithm").value === "Polynomial";
+        function show() {
+            const size = n(), a = coefficients(SC.input("poly").value), rank = +SC.input("rank").value;
+            section.hidden = domain() !== "Rhythm";
+            SC.$("coeffLabel").hidden = !isPoly();
+            SC.$("rankLabel").hidden = isPoly();
+            SC.input("rank").max = String(SC.factorial(size) - 1);
+            const p = isPoly() ? polynomial(size, a) : SC.int(rank, 0, SC.factorial(size) - 1) ? SC.wordAt(Array(size).fill(1), rank) : undefined;
+            SC.$("formula").textContent = isPoly() ? "P(x) = " + (a.map((k, i) => k ? String(k) + (i === 0 ? "" : i === 1 ? "x" : "x^" + i) : "").filter(Boolean).join(" + ").replaceAll("+ -", "− ") || "0") + " mod " + size :
+                "Rank 0 to " + (SC.factorial(size) - 1);
+            SC.$("order").textContent = p ? p.join("  ·  ") : isPoly() ? "Invalid coefficients or repeated residues. Choose another polynomial." : "Rank out of range.";
+            SC.input("transform").disabled = !p;
+            return p;
+        }
+        for (const id of ["domain", "algorithm", "poly", "rank"])
+            SC.input(id).oninput = show;
+        SC.$("randomPoly").onclick = () => {
+            if (isPoly())
+                SC.input("poly").value = randomPolynomial(n(), Math.random).join(" ");
+            else
+                SC.input("rank").value = String(Math.floor(Math.random() * SC.factorial(n())));
+            show();
+        };
+        SC.$("transform").onclick = () => {
+            const p = show();
+            if (!p)
+                return;
+            const rows = s.groups.map(g => g.bits ?? 4095);
+            if (domain() === "Rhythm") {
+                s.groups.forEach((g, i) => { if (+section.value === -1 || +section.value === i)
+                    mapPattern(g, p); });
+            }
+            else if (domain() === "Allocation rows") {
+                rows.forEach((bits, i) => s.groups[p[i]].bits = bits);
+            }
+            else {
+                const target = s.pcs.map((x, i) => domain() === "Pitch classes" ? p[x] : s.pcs[p[i]]);
+                s.groups.forEach((g, i) => g.bits = SC.mask(target.filter((_, j) => rows[i] & (1 << s.pcs[j]))));
+                if (domain() === "Pitch classes")
+                    s.pcs = target.sort((a, b) => a - b);
+            }
+            refresh(s.pcs);
+            SC.$("order").textContent = "Applied · " + p.join(" ");
+        };
+        show();
+        return show;
+    }
+    SC.permutationPanel = permutationPanel;
+})(SC || (SC = {}));
+var SC;
+(function (SC) {
     const pick = (a, r) => a[Math.floor(r() * a.length)];
     const names = (pcs) => pcs.map(x => SC.notes[x]).join("  ");
     const harmony = ({ pcs }, r, emit) => {
         const extra = pick(SC.notes.map((_, i) => i).filter(x => !pcs.includes(x)), r), old = pick(pcs, r);
+        const partners = SC.relatedZ(pcs);
+        if (partners.length) {
+            const z = pick(partners, r);
+            emit("Z relation", "Same interval vector · " + SC.fullName(z), .62, s => SC.changeField(s, z));
+        }
         const shift = pick([-5, -2, -1, 1, 2, 5, 7], r);
         const set = (title, detail, cost, a) => emit(title, detail, cost, s => { SC.changeField(s, a.sort((a, b) => a - b)); });
         if (pcs.length < 12)
@@ -641,6 +916,9 @@ var SC;
         set("Transpose", "Shift all voices " + (shift > 0 ? "+" : "") + shift + " semitones", .45 + Math.abs(shift) / 20, pcs.map(x => SC.mod(x + shift)));
     };
     const rhythm = ({ groups }, r, emit) => {
+        const section = Math.floor(r() * groups.length);
+        const a = SC.randomPolynomial(16, r);
+        emit("Polynomial", groups[section].name + " · [" + a.join(", ") + "] mod 16", .56, s => SC.mapPattern(s.groups[section], SC.polynomial(16, a)));
         groups.forEach((g, i) => {
             const shift = pick([1, 2, 3, 5], r);
             emit("Phase shift", g.name + " · rotate " + shift + (shift === 1 ? " step" : " steps"), .24 + shift / 20, s => {
@@ -648,19 +926,15 @@ var SC;
                     if (!p.source && (!p.rhythm || p.rhythm.kind === 'Pattern'))
                         p.pattern = p.pattern.map(x => SC.mod(x + shift, 16)).sort((a, b) => a - b);
             });
-            const order = Array.from({ length: 16 }, (_, j) => j);
-            for (let j = 15; j > 0; j--) {
-                const k = Math.floor(r() * (j + 1));
-                [order[k], order[j]] = [order[j], order[k]];
-            }
-            emit("Rhythm shuffle", g.name + " · permute onsets", .68, s => {
-                for (const p of s.groups[i].players)
-                    if (!p.source && (!p.rhythm || p.rhythm.kind === 'Pattern'))
-                        p.pattern = p.pattern.map(x => order[x]).sort((a, b) => a - b);
-            });
+            const rank = Math.floor(r() * SC.factorial(16));
+            emit("Rhythm shuffle", g.name + " · Lehmer #" + rank, .68, s => SC.permuteSteps(s.groups[i], rank));
         });
     };
-    const texture = ({ groups }, r, emit) => {
+    const texture = ({ groups, pcs }, r, emit) => {
+        if (pcs.length >= 4) {
+            const rank = Math.floor(r() * SC.wordCount(SC.balanced(pcs.length)));
+            emit("Partition", "Balanced allocation #" + rank, .55, s => SC.partition(s, rank));
+        }
         groups.forEach((g, i) => {
             for (const delta of [-20, 20]) {
                 const next = g.activity + delta;
@@ -717,6 +991,9 @@ var SC;
     }
     SC.features = features;
     SC.models = {
+        Novelty: { id: "novelty", version: 1, controls: ["explore"], terms: f => ({
+                memory: f.repetition * .16, proximity: 1 / (1 + f.distance), rhythm: .5 / (1 + f.onset), register: .25 / (1 + f.register)
+            }) },
         Uniform: { id: "uniform", version: 1, controls: [], terms: () => ({ uniform: 0 }) },
         Boltzmann: { id: "boltzmann", version: 1, controls: ["explore"], terms: (_, cost) => ({ operator: cost }) },
         Continuity: { id: "continuity", version: 1, controls: ["explore"], terms: f => ({
@@ -724,8 +1001,32 @@ var SC;
                 texture: f.texture * .18, repetition: f.repetition * .04, shared: 1 / (1 + f.common)
             }) }
     };
+    SC.traits = ["common", "distance", "onset", "register", "texture", "repetition"];
+    function normalized(f) {
+        const scale = [12, 12, 32, 4, 4, 16];
+        return SC.traits.map((k, i) => Math.min(1, f[k] / scale[i]));
+    }
+    const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+    // One bounded pairwise logistic update per committed human selection.
+    function learnChoice(p, chosen, choices) {
+        if (!p.enabled || !chosen.features || choices.length < 2)
+            return;
+        const weights = p.weights ?? SC.traits.map(() => 0);
+        const selected = normalized(chosen.features);
+        const gradient = SC.traits.map(() => 0);
+        for (const other of choices) {
+            if (other === chosen || !other.features)
+                continue;
+            const difference = normalized(other.features).map((v, i) => selected[i] - v);
+            const loss = 1 / (1 + Math.exp(dot(weights, difference)));
+            difference.forEach((x, i) => gradient[i] += x * loss);
+        }
+        p.weights = weights.map((w, i) => SC.clamp(.996 * w + .15 * gradient[i] / (choices.length - 1), -2, 2));
+    }
+    SC.learnChoice = learnChoice;
     SC.neutral = () => ({ enabled: false, counts: [0, 0, 0, 0] });
-    SC.preferencesOK = (p) => !!p && typeof p.enabled === "boolean" && Array.isArray(p.counts) && p.counts.length === 4 && p.counts.every(x => SC.int(x, 0, 9999));
+    SC.preferencesOK = (p) => !!p && typeof p.enabled === "boolean" && Array.isArray(p.counts) && p.counts.length === 4 && p.counts.every(x => SC.int(x, 0, 9999)) &&
+        (p.weights === undefined || Array.isArray(p.weights) && p.weights.length === SC.traits.length && p.weights.every(x => Number.isFinite(x) && Math.abs(x) <= 2));
     function propose(score, seed, past, model, explore, settings = SC.defaults, revision = 0, preferences = SC.neutral()) {
         const rng = SC.random(seed), seen = new Set([JSON.stringify(score)]);
         const pool = [], choices = [], rejected = {};
@@ -751,6 +1052,8 @@ var SC;
                 return reject("Recent score");
             const terms = SC.models[model].terms(f, cost);
             if (preferences.enabled && model === "Continuity") {
+                if (preferences.weights)
+                    terms.learned = -.1 * dot(preferences.weights, normalized(f));
                 const counts = preferences.counts;
                 terms.preference = .25 * (Math.max(...counts) - counts[family]) / (4 + counts.reduce((a, b) => a + b, 0));
             }
@@ -805,6 +1108,15 @@ var SC;
             this.preferences = structuredClone(p);
             this.resample();
         }
+        form = SC.emptyForm();
+        position = 0;
+        setForm(form) {
+            if (!SC.formOK(form))
+                throw Error("Invalid form");
+            this.form = structuredClone(form);
+            this.position = 0;
+            this.cancel();
+        }
         hold = false;
         age = 0;
         bar = 0;
@@ -829,7 +1141,7 @@ var SC;
         }
         get snapshot() {
             const { score, pending, hold, age, bar, move, round, past, result, revision, seed, forks, cursor, memory } = this;
-            return immutable({ preferences: structuredClone(this.preferences), score, pending, hold, age, bar, move, round, past: past.slice(), result, revision, seed, forks: forks.slice(), cursor, memory });
+            return immutable({ form: this.form, position: this.position, preferences: structuredClone(this.preferences), score, pending, hold, age, bar, move, round, past: past.slice(), result, revision, seed, forks: forks.slice(), cursor, memory });
         }
         generate() {
             try {
@@ -860,7 +1172,7 @@ var SC;
         toggleHold() { this.hold = !this.hold; if (this.hold)
             this.cancel(); }
         resetAge() { this.age = 0; }
-        rewind() { this.age = this.bar = 0; this.memory = {}; this.cancel(); }
+        rewind() { this.position = 0; this.age = this.bar = 0; this.memory = {}; this.cancel(); }
         choose(m, live) {
             if (m.revision !== undefined && m.revision !== this.revision || !SC.valid(m.score))
                 return false;
@@ -877,6 +1189,7 @@ var SC;
         }
         commit(m) {
             if (this.learnPending) {
+                SC.learnChoice(this.preferences, m, this.result.choices);
                 this.preferences.counts[m.family] = Math.min(9999, this.preferences.counts[m.family] + 1);
                 this.learnPending = false;
             }
@@ -899,6 +1212,10 @@ var SC;
             this.resample();
         }
         advance(auto, rate, bpm, mix, editing = false) {
+            const running = this.form.enabled && !this.hold && !editing;
+            const pos = running ? this.position : Math.max(0, this.position - 1);
+            const cue = SC.sceneAt(this.form, pos);
+            const manual = !!this.pending || !!this.path.length || this.wait;
             if (editing) { /* freeze pending decisions while editing */ }
             else if (this.wait)
                 this.wait = false;
@@ -908,9 +1225,14 @@ var SC;
                 this.commit(move);
                 this.path = rest;
             }
+            else if (running && cue?.offset === 0)
+                this.commit(SC.destination(this.score, cue.scene));
             else if (!this.hold && auto && this.age >= rate && this.result.choices.length)
                 this.commit(SC.sample(this.result.choices, SC.random(this.seed ^ Math.imul(this.bar, 104729))));
-            const b = { score: this.score, window: this.bar, seed: SC.barSeed(this.seed, ++this.bar), bpm, move: this.move, mix, memory: this.memory };
+            const arranged = SC.orchestrate(this.score, this.form, pos, this.seed);
+            if (running && !manual)
+                this.position++;
+            const b = { score: arranged, window: this.bar, seed: SC.barSeed(this.seed, ++this.bar), bpm: cue?.scene.bpm || bpm, move: this.move, mix, memory: this.memory };
             this.memory = SC.renderWindow(b).memory;
             this.age++;
             return b;
@@ -939,6 +1261,12 @@ var SC;
                 b.legacy = true;
             Object.assign(d, SC.versions, { settings: { ...SC.defaults } });
         }
+        if (d.bookmarks !== undefined && (!Array.isArray(d.bookmarks) || d.bookmarks.length > 32 || !d.bookmarks.every(SC.valid)))
+            throw Error("Invalid bookmarks");
+        if (d.form !== undefined && !SC.formOK(d.form))
+            throw Error("Invalid form");
+        if (d.mapping !== undefined && (!Array.isArray(d.mapping) || d.mapping.length !== SC.commands.length || !d.mapping.every((n) => SC.int(n, -1, 127))))
+            throw Error("Invalid mapping");
         d.preferences ??= SC.neutral();
         if (!SC.preferencesOK(d.preferences))
             throw Error('Invalid preference counts');
@@ -950,6 +1278,230 @@ var SC;
         return d;
     }
     SC.migrate = migrate;
+})(SC || (SC = {}));
+var SC;
+(function (SC) {
+    SC.commands = ["choice0", "choice1", "choice2", "choice3", "hold", "shuffle", "play", "stop", "record", "auto", "back"];
+    SC.factoryMap = () => SC.commands.map((_, i) => i < 6 ? 60 + i : -1);
+    // A retrigger owns the pitch from its onset. Never let an older release cut it off.
+    function midiNotes(b, events = SC.plan(b)) {
+        const notes = [], latest = new Map();
+        for (const e of events) {
+            if (!b.mix[e.group] || !e.gain || e.channel === 0)
+                continue;
+            const ch = (e.channel ?? (e.group * 4 + 1)) - 1, key = e.pitch;
+            const prev = latest.get(ch * 128 + key);
+            const velocity = SC.clamp(Math.round(e.gain * 127), 1, 127);
+            if (prev?.beat === e.beat) {
+                prev.velocity = Math.max(prev.velocity, velocity);
+                continue;
+            }
+            if (prev)
+                prev.end = Math.min(prev.end, e.beat);
+            const note = { beat: e.beat, end: Math.min(4, e.beat + e.length), ch, key, velocity };
+            latest.set(ch * 128 + key, note);
+            notes.push(note);
+        }
+        return notes;
+    }
+    SC.midiNotes = midiNotes;
+    function midiFile(tape) {
+        const bytes = [];
+        function word(n) { bytes.push(n >> 8 & 255, n & 255); }
+        function long(n) { word(n >>> 16); word(n); }
+        function tag(s) { for (const c of s)
+            bytes.push(c.charCodeAt(0)); }
+        function delta(n) {
+            const parts = [n & 127];
+            while (n >>= 7)
+                parts.unshift(128 | (n & 127));
+            bytes.push(...parts);
+        }
+        tag("MThd");
+        long(6);
+        word(0);
+        word(1);
+        word(480);
+        tag("MTrk");
+        long(0);
+        let cursor = 0;
+        const write = (tick, msg) => { delta(tick - cursor); cursor = tick; bytes.push(...msg); };
+        let bpm = 0;
+        tape.forEach((b, i) => {
+            const start = i * 1920;
+            if (b.bpm !== bpm) {
+                bpm = b.bpm;
+                const us = Math.round(60000000 / bpm);
+                write(start, [255, 81, 3, us >> 16, us >> 8 & 255, us & 255]);
+            }
+            const row = [];
+            for (const n of midiNotes(b)) {
+                const tick = Math.floor(n.beat * 480);
+                row.push({ tick, msg: [144 + n.ch, n.key, n.velocity] }, { tick: Math.max(tick + 1, Math.floor(n.end * 480)), msg: [128 + n.ch, n.key, 0] });
+            }
+            row.sort((a, b) => a.tick - b.tick || a.msg[0] - b.msg[0]);
+            for (const { tick, msg } of row)
+                write(start + tick, msg);
+        });
+        write(tape.length * 1920, [255, 47, 0]);
+        const data = new Uint8Array(bytes);
+        new DataView(data.buffer).setUint32(18, data.length - 22);
+        return data;
+    }
+    SC.midiFile = midiFile;
+    class MidiRouter {
+        status;
+        command;
+        update;
+        access;
+        output;
+        source = "*";
+        map = SC.factoryMap();
+        learning = -1;
+        clock = false;
+        running = false;
+        used = new Set();
+        releases = new Map();
+        inputPorts = [];
+        constructor(status, command, update) {
+            this.status = status;
+            this.command = command;
+            this.update = update;
+        }
+        async connect() {
+            if (!navigator.requestMIDIAccess)
+                return this.status("Web MIDI unavailable. Use a supported browser on localhost or HTTPS.");
+            this.status("Waiting for MIDI permission…");
+            try {
+                this.access ??= await navigator.requestMIDIAccess();
+                this.access.onstatechange = () => this.refresh();
+                this.refresh();
+            }
+            catch (e) {
+                this.status(e.name === "NotAllowedError" ? "MIDI permission denied. Allow MIDI in site settings and retry." : "MIDI access failed. Check device availability and browser permissions.");
+            }
+        }
+        refresh() {
+            if (!this.access)
+                return;
+            if (this.output && (!this.access.outputs.has(this.output.id) || this.output.state === "disconnected"))
+                this.select();
+            this.inputPorts.forEach(p => { if (!this.access.inputs.has(p.id))
+                p.onmidimessage = null; });
+            this.inputPorts = [];
+            this.access.inputs.forEach(p => {
+                if (p.state === "connected" && (this.source === "*" || p.id === this.source)) {
+                    this.inputPorts.push(p);
+                    p.onmidimessage = e => { if (e.data)
+                        this.receive(e.data); };
+                }
+                else
+                    p.onmidimessage = null;
+            });
+            this.update();
+            this.status((this.inputPorts.length ? this.inputPorts.length + " input(s)" : "No active input") + " · " + (this.output?.name || "Output off"));
+        }
+        select(port) {
+            this.panic();
+            this.output = port;
+        }
+        receive(data) {
+            const [status, n, v] = data;
+            if ((status & 240) !== 144 || !v)
+                return;
+            this.status("Note " + n + " · channel " + (1 + (status & 15)));
+            if (this.learning >= 0) {
+                this.map = this.map.map((key, i) => i === this.learning ? n : key === n ? -1 : key);
+                this.learning = -1;
+                this.update();
+            }
+            else {
+                const id = SC.commands[this.map.indexOf(n)];
+                if (id)
+                    this.command(id);
+            }
+        }
+        // Chrome exposes send() without clear(). Keep future packets cancellable locally.
+        queue = [];
+        timer = 0;
+        flush = () => {
+            this.timer = 0;
+            const now = performance.now();
+            while (this.queue.length && this.queue[0].time <= now) {
+                const { msg, time } = this.queue.shift();
+                // Skip stale attacks and clock ticks after a stall, but always release notes.
+                if (now - time < 100 || ((msg[0] & 240) !== 144 && msg[0] !== 248))
+                    this.send(msg);
+            }
+            if (this.queue.length)
+                this.timer = window.setTimeout(this.flush, Math.max(1, this.queue[0].time - now));
+        };
+        send(msg, time) {
+            if (time !== undefined) {
+                const index = this.queue.findIndex(p => p.time > time);
+                this.queue.splice(index < 0 ? this.queue.length : index, 0, { msg, time });
+                if (index === 0 || !this.timer) {
+                    clearTimeout(this.timer);
+                    this.timer = window.setTimeout(this.flush, Math.max(0, time - performance.now()));
+                }
+                return;
+            }
+            try {
+                this.output?.send(msg);
+            }
+            catch {
+                this.output = undefined;
+                this.status("MIDI output lost");
+                this.update();
+            }
+        }
+        begin(b, events, start, ctx) {
+            this.releases.clear();
+            if (!this.output)
+                return;
+            const notes = midiNotes(b, events);
+            const lookup = new Map(notes.map(n => [[n.beat, n.ch, n.key].join(), n]));
+            for (const e of events) {
+                const key = [e.beat, (e.channel ?? (e.group * 4 + 1)) - 1, e.pitch].join();
+                const n = lookup.get(key);
+                if (n) {
+                    this.releases.set(e, { end: start + n.end * 60 / b.bpm, velocity: n.velocity });
+                    lookup.delete(key);
+                }
+            }
+            if (this.clock) {
+                const t = performance.now() + (start - ctx.currentTime) * 1000;
+                if (!this.running)
+                    this.send([250], t);
+                this.running = true;
+                for (let i = 0; i < 96; i++)
+                    this.send([248], t + i * 2500 / b.bpm);
+            }
+        }
+        play(e, t, ctx) {
+            const n = this.releases.get(e);
+            if (!this.output || !n)
+                return;
+            const ch = (e.channel ?? (e.group * 4 + 1)) - 1, offset = performance.now() - ctx.currentTime * 1000;
+            this.used.add(ch);
+            this.send([144 + ch, e.pitch, n.velocity], offset + t * 1000);
+            this.send([128 + ch, e.pitch, 0], offset + n.end * 1000);
+        }
+        panic() {
+            this.releases.clear();
+            clearTimeout(this.timer);
+            this.timer = 0;
+            this.queue = [];
+            if (this.running)
+                this.send([252]);
+            this.running = false;
+            for (const ch of this.used)
+                for (const cc of [64, 123, 120])
+                    this.send([176 + ch, cc, 0]);
+            this.used.clear();
+        }
+    }
+    SC.MidiRouter = MidiRouter;
 })(SC || (SC = {}));
 var SC;
 (function (SC) {
@@ -1024,7 +1576,7 @@ var SC;
             const c = this.ctx, env = c.createGain(), pan = c.createStereoPanner();
             const freq = 440 * 2 ** ((e.pitch - 69) / 12);
             const [attack, release, level] = {
-                Velvet: [.24, .7, .09], Reed: [.11, .42, .082], Glass: [.006, 1.3, .065], Mallet: [.005, .39, .092],
+                Prism: [.06, 1.1, .066], Orbit: [.14, .72, .075], Velvet: [.24, .7, .09], Reed: [.11, .42, .082], Glass: [.006, 1.3, .065], Mallet: [.005, .39, .092],
                 Sub: [.003, .19, .23], Dust: [.003, .065, .052], Air: [.075, .39, .095], Pluck: [.004, .52, .11]
             }[e.patch];
             const short = ["Dust", "Sub", "Glass", "Mallet", "Pluck"].includes(e.patch);
@@ -1052,6 +1604,23 @@ var SC;
                 start(o);
             };
             switch (e.patch) {
+                case "Prism":
+                    for (const [i, k] of [1, 2, 3, 5, 8, 13].entries())
+                        if (freq * k < c.sampleRate * .46)
+                            tone(k, 1 / (i + 1));
+                    break;
+                case "Orbit": {
+                    const carrier = c.createOscillator(), modulator = c.createOscillator(), depth = c.createGain();
+                    carrier.frequency.value = freq;
+                    modulator.frequency.value = freq * 2.003;
+                    depth.gain.setValueAtTime(freq * 2, t);
+                    depth.gain.exponentialRampToValueAtTime(freq * .045, t + seconds);
+                    modulator.connect(depth).connect(carrier.frequency);
+                    carrier.connect(env);
+                    start(modulator);
+                    start(carrier);
+                    break;
+                }
                 case "Velvet":
                     tone(.998, .68, "triangle");
                     tone(1.002, .61);
@@ -1099,17 +1668,19 @@ var SC;
         getBar;
         done;
         clock;
+        midi;
         start = 0;
         next = 0;
         period = 0;
         timer = 0;
         events = [];
         index = 0;
-        constructor(synth, getBar, done, clock = synth.ctx) {
+        constructor(synth, getBar, done, clock = synth.ctx, midi) {
             this.synth = synth;
             this.getBar = getBar;
             this.done = done;
             this.clock = clock;
+            this.midi = midi;
         }
         late = 0;
         peak = 0;
@@ -1129,6 +1700,7 @@ var SC;
             this.generation++;
             clearInterval(this.timer);
             this.timer = 0;
+            this.midi?.panic();
             this.synth.reset();
         }
         tick() {
@@ -1152,6 +1724,7 @@ var SC;
                 this.period = 240 / bar.bpm;
                 this.next = this.start + this.period;
                 this.events = SC.plan(bar);
+                this.midi?.begin(bar, this.events, this.start, this.clock);
                 this.index = 0;
                 this.synth.mix(bar.mix, this.start);
             }
@@ -1162,8 +1735,10 @@ var SC;
                 const e = this.events[this.index], t = this.start + e.beat * this.period / 4;
                 if (t > horizon)
                     break;
-                if (t >= now)
+                if (t >= now) {
+                    this.midi?.play(e, t, this.clock);
                     this.synth.play(e, t, e.length * this.period / 4);
+                }
                 else
                     this.late++;
                 this.peak = Math.max(this.peak, this.synth.voices);
@@ -1456,14 +2031,24 @@ var SC;
     }
     SC.picker = picker;
     function matrix(s) {
+        const count = SC.wordCount(SC.balanced(s.pcs.length));
         const actions = ["All", "Divide", "Rotate", "Reflect"];
         SC.$("matrix").innerHTML = `<fieldset><legend>Pitch allocation</legend>
       <div class="actions">${actions.map(a => '<button class="plain" id="row' + a + '">' + a + '</button>').join("")}</div>
+      ${s.pcs.length >= 4 ? '<div class="config"><label>Balanced rank <input id="partitionRank" type="number" min="0" max="' + (count - 1) + '" value="0"></label> of ' + count + ' allocations (from 0)<button id="partition" class="plain">Distribute</button></div>' : ""}
       <div class="scroll"><table><thead><tr><th>Ensemble</th><th>Parent</th>${s.pcs.map(x => "<th>" + SC.notes[x] + "</th>").join("")}</tr></thead>
       <tbody>${s.groups.map((g, i) => `<tr><td>${safe(g.name)}</td><td>
       <select id="parent${i}" aria-label="Parent of ${safe(g.name)}">${option(-1, "Orchestra")}${s.groups.map((h, j) => i === j ? "" : option(j, h.name, g.parent === j)).join("")}</select></td>
       ${s.pcs.map(x => `<td><input aria-label="${safe(g.name)} ${SC.notes[x]}" id="cell${i}-${x}" type="checkbox" ${(g.bits ?? 4095) & (1 << x) ? "checked" : ""} style="opacity:${SC.allocation(s, i) & (1 << x) ? 1 : .45}"></td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <small>Dimmed pitches are inactive. Each row needs a pitch and every column needs an assignment.</small></fieldset>`;
+        if (SC.$("partition"))
+            SC.$("partition").onclick = () => { const rank = +SC.input("partitionRank").value; if (SC.int(rank, 0, count - 1)) {
+                SC.partition(s, rank);
+                matrix(s);
+                SC.input("partitionRank").value = String(rank);
+            }
+            else
+                SC.input("partitionRank").reportValidity(); };
         actions.forEach(a => SC.$("row" + a).onclick = () => { SC.redistribute(s, a); matrix(s); });
         s.groups.forEach((g, i) => {
             SC.input("parent" + i).onchange = () => { g.parent = +SC.input("parent" + i).value; matrix(s); };
@@ -1477,13 +2062,22 @@ var SC;
     <label>Rhythm <select id="${key}r">${SC.rhythms.map(x => option(x, x, x === r.kind)).join("")}</select></label>
     <label>Cycle <input id="${key}p" type="number" min="1" max="64" value="${r.period}"></label>
     <label>Amount <input id="${key}a" type="number" min="1" max="64" value="${r.amount}"></label>
+    <label id="${key}poly" ${r.kind === "Polynomial" ? "" : "hidden"}>Coefficients <input type="text" id="${key}c" value="${r.kind === "Polynomial" ? (r.coefficients ?? [0, 1]).join(" ") : "0 1 2"}"></label>
+    <output id="${key}check"></output>
     <label>Follow <select id="${key}s">${option(0, "Independent")}${SC.musicians(s).map(q => option(q.id, q.name, q.id === p.source)).join("")}</select></label>
     <select aria-label="Relationship type" id="${key}t">${SC.relations.map(x => option(x, x, x === p.relation)).join("")}</select>
     <label><input type="checkbox" id="${key}d" ${p.delayed ? "checked" : ""}> Previous bar</label>
-    </div><p>Cycle counts sixteenths. Amount sets pulses, expected hits or Walsh row + 1. Following a musician replaces this rhythm.</p></details>`;
+    </div><p>Cycle counts sixteenths. Amount sets pulses, expected hits or Walsh row + 1. Polynomial takes the first Amount images modulo Cycle. Following a musician replaces this rhythm.</p></details>`;
         SC.$(key).oninput = () => {
             const get = (x) => SC.input(key + x);
             p.rhythm = { kind: get("r").value, period: +get("p").value, amount: +get("a").value };
+            SC.$(key + "poly").hidden = p.rhythm.kind !== "Polynomial";
+            SC.$(key + "check").textContent = "";
+            if (p.rhythm.kind === "Polynomial") {
+                p.rhythm.coefficients = SC.coefficients(get("c").value);
+                const order = SC.polynomial(p.rhythm.period, p.rhythm.coefficients);
+                SC.$(key + "check").textContent = order ? order.slice(0, p.rhythm.amount).join(" ") : "Invalid permutation";
+            }
             p.source = +get("s").value || undefined;
             p.relation = get("t").value;
             p.delayed = get("d").checked;
@@ -1547,6 +2141,9 @@ var SC=createEngine();
     }
     function state() {
         const s = replaying && current ? current.score : score;
+        const { form, position } = engine.snapshot;
+        const active = SC.sceneAt(form, Math.max(0, position - 1));
+        label("sceneInfo", replaying ? "Replay" : active ? active.scene.name + " · " + (active.offset + 1) + "/" + active.scene.bars + " · " + (active.scene.bpm || tempoValue()) + " BPM" : form.enabled ? "Section rules on" : "");
         const [, title] = SC.harmonic(s.pcs);
         label("forte", SC.fullName(s.pcs));
         label("set", title);
@@ -1588,6 +2185,7 @@ var SC=createEngine();
                     if (replaying)
                         return notify("Recorded mix is playing");
                     set.has(i) ? set.delete(i) : set.add(i);
+                    midi.panic();
                     synth?.mix(mix());
                     groups();
                 });
@@ -1664,9 +2262,11 @@ var SC=createEngine();
         html("listen" + i, SC.icon("stop"));
     }
     async function previewScores(scores) {
+        await previewBarsOnly(SC.previewBars(scores, seed, bar, tempoValue(), mix(), engine.snapshot.memory));
+    }
+    async function previewBarsOnly(bars) {
         endPreview();
         const token = previewToken;
-        const bars = SC.previewBars(scores, seed, bar, tempoValue(), mix(), engine.snapshot.memory);
         previewSynth ??= new SC.Synth();
         await previewSynth.ctx.resume();
         if (token !== previewToken)
@@ -1684,7 +2284,7 @@ var SC=createEngine();
             return;
         volume();
         playing = true;
-        clock = new SC.Transport(synth, nextBar, () => stop(true));
+        clock = new SC.Transport(synth, nextBar, () => stop(true), synth.ctx, midi);
         clock.run();
         state();
     }
@@ -1692,6 +2292,8 @@ var SC=createEngine();
         endPreview();
         playToken++;
         clock?.stop();
+        if (!clock)
+            midi.panic();
         playing = false;
         if (reset || replaying) {
             engine.rewind();
@@ -1730,7 +2332,7 @@ var SC=createEngine();
         <button id="hex" class="plain">6-20</button><button id="diatonic" class="plain">7-35</button>
         <button id="lower" class="plain">−1</button><button id="raise" class="plain">+1</button></div>
       </fieldset>
-      <div id="matrix"></div>
+      <div id="permutations"></div><div id="matrix"></div>
       ${draft.groups.map((g, i) => `<fieldset><div class="config">
         <input aria-label="Section name" type="text" maxlength="30" id="name${i}" value="${esc(g.name)}">
         <label>Level <input type="number" id="level${i}" value="${g.level}" min="0" max="100"></label>
@@ -1741,9 +2343,11 @@ var SC=createEngine();
         <input type="text" aria-label="Musician name" maxlength="30" id="n${i}${j}" value="${esc(p.name)}">
         <select aria-label="Instrument" id="patch${i}${j}">${options(SC.patches, p.patch)}</select>
         <select aria-label="Behaviour" id="role${i}${j}">${options(SC.roles, p.role)}</select>
+        <label>MIDI <input type="number" title="Channel 1–16, 0 disables MIDI" min="0" max="16" id="ch${i}${j}" value="${p.channel ?? (i * 4 + j + 1)}"></label>
         <label>Oct <input id="oct${i}${j}" type="number" min="2" max="6" value="${p.octave}"></label>
         <button id="remove${i}${j}" aria-label="Remove" ${g.players.length === 1 ? "disabled" : ""}>${SC.icon("close")}</button></div><div id="parts${i}${j}"></div>`).join("")}</fieldset>`).join("")}
         <div class="applyBar"><div id="error" role="alert"></div><button class="plain" id="hearDraft">Preview 2 bars</button><button class="primary" id="apply">Apply orchestra</button></div>`);
+            const updateOrder = SC.permutationPanel(draft, pitches);
             function pitches(pcs) {
                 if (!pcs.length)
                     return label("error", "Keep at least one pitch.");
@@ -1753,6 +2357,7 @@ var SC=createEngine();
                 label("collection", SC.fullName(pcs) + " · " + SC.harmonic(pcs)[1]);
                 SC.picker(draft, pitches);
                 SC.matrix(draft);
+                updateOrder();
             }
             pitches(draft.pcs);
             SC.notes.forEach((_, i) => click("pc" + i, () => pitches(draft.pcs.includes(i) ? draft.pcs.filter(x => x !== i) : [...draft.pcs, i])));
@@ -1766,7 +2371,7 @@ var SC=createEngine();
                     if (!readField())
                         return;
                     read();
-                    g.players.push({ ...structuredClone(g.players[0]), id: nextId++, name: "Voice " + (g.players.length + 1) });
+                    g.players.push({ ...structuredClone(g.players[0]), id: nextId++, channel: undefined, name: "Voice " + (g.players.length + 1) });
                     draw();
                 });
                 g.players.forEach((p, j) => click("remove" + i + j, () => {
@@ -1800,7 +2405,7 @@ var SC=createEngine();
                     return;
                 read();
                 if (!SC.valid(draft))
-                    return label("error", "Check coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.");
+                    return label("error", "Check polynomial permutations, coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.");
                 choose({ title: "Orchestra edit", score: draft, family: 2, weight: 1, cost: 0, detail: "" });
                 dialog.close();
             });
@@ -1813,6 +2418,7 @@ var SC=createEngine();
                 g.players.forEach((p, j) => {
                     p.name = SC.input("n" + i + j).value;
                     p.enabled = SC.input("on" + i + j).checked;
+                    p.channel = value("ch" + i + j);
                     p.octave = value("oct" + i + j);
                     p.role = SC.input("role" + i + j).value;
                     p.patch = SC.input("patch" + i + j).value;
@@ -1889,6 +2495,7 @@ var SC=createEngine();
       <button class="plain" id="preset">Save personality</button><button class="plain" id="restore">Load</button><input type="file" id="presetFile" accept=".json" hidden></div>
       <label><input type="checkbox" id="learn" ${preferences.enabled ? "checked" : ""}> Learn from committed card choices for Continuity</label>
       <div class="actions">${["Harmony", "Rhythm", "Texture", "Register"].map((name, i) => name + " " + preferences.counts[i]).join(" · ")} <button class="plain" id="forget">Forget choices</button></div>
+      <p>Learned weights · positive values favor larger features. ${SC.traits.map((k, i) => k + " " + (preferences.weights?.[i] ?? 0).toFixed(3)).join(" · ")}</p>
       <div id="problem" role="alert"></div>
       <p>${Object.entries(result.rejected).map(([k, v]) => k + " × " + v).join(" · ") || "No rejections"}</p></fieldset>
       <fieldset><legend>Forks &amp; lookahead</legend>
@@ -1920,7 +2527,7 @@ var SC=createEngine();
             state();
             lab();
         }
-        SC.input("learn").onchange = () => preferencesChanged({ enabled: SC.input("learn").checked, counts: preferences.counts });
+        SC.input("learn").onchange = () => preferencesChanged({ ...preferences, enabled: SC.input("learn").checked });
         click("forget", () => preferencesChanged(SC.neutral()));
         click("update", () => update(read()));
         click("resetOptions", () => update({ ...SC.defaults }));
@@ -1970,13 +2577,202 @@ var SC=createEngine();
             }
         });
     }
+    let bookmarks = [];
+    function openForm() {
+        if (replaying)
+            return notify("Stop replay to edit form");
+        editing = true;
+        const f = structuredClone(engine.snapshot.form);
+        const scene = () => ({ name: "Scene " + (f.scenes.length + 1), bars: 8, forte: SC.fullName(score.pcs), bpm: 0, density: 100 });
+        function read() {
+            f.enabled = SC.input("enableForm").checked;
+            f.loop = SC.input("loopForm").checked;
+            f.scenes.forEach((x, i) => {
+                x.name = SC.input("scene" + i).value.trim();
+                x.bars = value("length" + i);
+                x.forte = SC.input("target" + i).value.trim();
+                x.bpm = value("tempo" + i);
+                x.density = value("density" + i);
+            });
+            f.rules.forEach((x, i) => {
+                x.kind = SC.input("motion" + i).value;
+                x.every = value("every" + i);
+                x.chance = value("chance" + i);
+            });
+        }
+        function timeline() {
+            const length = f.scenes.reduce((n, x) => n + x.bars, 0);
+            label("formLength", length + " bars" + (f.loop ? " · looping" : ""));
+            html("timeline", f.scenes.map((x, i) => `<span style="flex:${SC.clamp(x.bars, 1, 1024)};background:var(--c${i % 4})" title="${esc(x.name)}">${esc(x.name)}</span>`).join(""));
+        }
+        function draw() {
+            modal("Musical form", `<div class="config"><label><input type="checkbox" id="enableForm" ${f.enabled ? "checked" : ""}> Enable form</label>
+        <label><input type="checkbox" id="loopForm" ${f.loop ? "checked" : ""}> Loop</label><b id="formLength"></b></div>
+        <div id="timeline"></div>
+        <p>Each scene sets a starting harmony. Leave Forte blank to continue the previous field. BPM 0 follows the transport. Auto may branch within a scene. Hold freezes the form.</p>
+        <div id="scenes">${f.scenes.map((x, i) => `<div class="config sceneRow" style="border-left-color:var(--c${i % 4})">
+          <label>Name <input type="text" id="scene${i}" maxlength="24" value="${esc(x.name)}"></label>
+          <label>Bars <input type="number" id="length${i}" min="1" max="1024" value="${x.bars}"></label>
+          <label>Forte <input type="text" id="target${i}" value="${esc(x.forte)}"></label>
+          <label>BPM <input type="number" min="0" max="140" id="tempo${i}" value="${x.bpm}"></label>
+          <label>Density % <input type="number" min="1" max="150" id="density${i}" value="${x.density}"></label>
+          <button id="up${i}" ${i ? "" : "disabled"} aria-label="Move scene up">↑</button>
+          <button id="delete${i}" aria-label="Remove scene">×</button></div>`).join("")}</div>
+        <div class="actions"><button class="plain" id="addScene" ${f.scenes.length >= 32 ? "disabled" : ""}>+ Scene</button>
+        <button class="plain" id="example">Load 6-20 excursion</button></div>
+        <fieldset><legend>Independent section decisions</legend>
+        ${f.rules.map((r, i) => `<div class="config"><b>${esc(score.groups[i].name)}</b>
+          <select aria-label="Section motion" id="motion${i}">${SC.motions.map(m => `<option ${m === r.kind ? "selected" : ""}>${m}</option>`).join("")}</select>
+          <label>Every <input type="number" min="1" max="128" id="every${i}" value="${r.every}"> bars</label>
+          <label>Chance % <input type="number" min="0" max="100" id="chance${i}" value="${r.chance}"></label></div>`).join("")}
+        <p>Phase, Polynomial and Lehmer transform stored patterns. Walsh and Euclidean replace them. Followers keep their source timing.</p></fieldset>
+        <div class="applyBar"><span id="formError" role="alert"></span><button id="previewForm" class="plain">Hear opening</button><button class="primary" id="applyForm">Apply &amp; restart form</button></div>`);
+            timeline();
+            SC.$("scenes").oninput = () => { read(); timeline(); };
+            SC.input("loopForm").onchange = () => { read(); timeline(); };
+            click("addScene", () => { read(); f.scenes.push(scene()); f.enabled = true; draw(); });
+            f.scenes.forEach((_, i) => {
+                click("delete" + i, () => { read(); f.scenes.splice(i, 1); draw(); });
+                click("up" + i, () => { read(); f.scenes.splice(i - 1, 0, ...f.scenes.splice(i, 1)); draw(); });
+            });
+            click("example", () => {
+                f.enabled = f.loop = true;
+                f.scenes = [
+                    { name: "Origin", bars: 8, forte: "6-20", bpm: 48, density: 95 },
+                    { name: "Thin air", bars: 4, forte: "4-z15A", bpm: 36, density: 45 },
+                    { name: "Reflection", bars: 4, forte: "4-z29B.03", bpm: 36, density: 70 },
+                    { name: "Return", bars: 8, forte: "6-20", bpm: 48, density: 110 }
+                ];
+                f.rules = SC.emptyForm().rules;
+                f.rules[1].kind = "Register";
+                f.rules[2].kind = "Euclidean";
+                f.rules[3].kind = "Lehmer";
+                draw();
+            });
+            function check() {
+                read();
+                if (SC.formOK(f))
+                    return true;
+                label("formError", "Check names, Forte numbers, ranges and BPM (0 or 20–140).");
+                return false;
+            }
+            click("previewForm", () => {
+                if (!check())
+                    return;
+                const test = new SC.Conductor(score, seed);
+                test.setForm(f);
+                previewBarsOnly(Array.from({ length: 4 }, () => test.advance(false, rate(), tempoValue(), mix())));
+            });
+            click("applyForm", () => {
+                if (!check())
+                    return;
+                engine.setForm(f);
+                sync();
+                cards();
+                state();
+                dialog.close();
+            });
+        }
+        draw();
+    }
+    function tree() {
+        if (replaying)
+            return notify("Stop replay to explore forks");
+        const { forks, cursor, revision, preferences } = engine.snapshot;
+        const choices = result.choices;
+        const paths = choices.map(m => [m]);
+        const children = choices.map((m, i) => SC.propose(m.score, seed + round + i, [...past.slice(-15), score], model(), value("explore"), settings, revision, preferences).choices);
+        const node = (path) => {
+            const index = paths.push(path) - 1, m = path.at(-1);
+            return `<button class="branchNode" id="node${index}"><b>${SC.fullName(m.score.pcs)}</b>${esc(m.title)}</button>`;
+        };
+        modal("Decision tree", `<div class="actions"><button class="plain" id="pin">Bookmark current score</button><span id="pinCount"></span></div>
+      <div id="bookmarks"></div><div class="treeRoot">#${cursor} · ${SC.fullName(score.pcs)}</div>
+      <div class="treeGrid">${choices.map((m, i) => `<div style="--branch:var(--c${i})"><button id="node${i}" class="branchNode"><b>${SC.fullName(m.score.pcs)}</b>${esc(m.title)}</button>
+        <div class="twigs">${children[i].map(n => node([m, n])).join("")}</div></div>`).join("")}</div>
+      <div class="applyBar"><span id="pathLabel">Select a branch to hear its path</span><button id="hearPath" class="plain" disabled>Hear</button><button id="takePath" class="primary" disabled>Conduct</button></div>
+      <details><summary>Committed forks · ${forks.length}</summary><div id="history"></div></details>`);
+        function recall(s, title) {
+            choose({ score: s, title, detail: "", weight: 1, cost: 0, family: 3 });
+            dialog.close();
+        }
+        function pins() {
+            label("pinCount", bookmarks.length + " / 32");
+            SC.input("pin").disabled = bookmarks.length >= 32;
+            html("bookmarks", bookmarks.map((s, i) => `<div class="actions"><button class="plain" id="mark${i}">${i + 1} · ${SC.fullName(s.pcs)}</button><button id="unmark${i}" aria-label="Delete bookmark">×</button></div>`).join(""));
+            bookmarks.forEach((s, i) => {
+                click("mark" + i, () => recall(s, "Bookmark " + (i + 1)));
+                click("unmark" + i, () => { bookmarks.splice(i, 1); pins(); });
+            });
+        }
+        pins();
+        const root = score;
+        click("pin", () => { bookmarks.push(root); pins(); });
+        const history = forks.slice().reverse();
+        html("history", history.map(f => `<button id="fork${f.id}">#${f.id} ← ${f.parent < 0 ? "root" : f.parent} · ${SC.fullName(f.score.pcs)} · ${esc(f.title)}</button>`).join(""));
+        history.forEach(f => click("fork" + f.id, () => recall(f.score, "Fork " + f.id)));
+        paths.forEach((path, i) => click("node" + i, () => {
+            document.querySelectorAll(".branchNode").forEach(el => el.classList.toggle("selected", el.id === "node" + i || el.id === "node" + choices.indexOf(path[0])));
+            label("pathLabel", path.map(m => m.title).join(" → "));
+            SC.input("hearPath").disabled = SC.input("takePath").disabled = false;
+            click("hearPath", () => previewScores(path.map(m => m.score)));
+            click("takePath", () => {
+                if (engine.snapshot.revision !== revision)
+                    return label("pathLabel", "Score changed. Reopen Tree.");
+                choose(path[0]);
+                engine.follow(path.slice(1), !playing);
+                dialog.close();
+            });
+        }));
+    }
+    click("form", openForm);
+    click("tree", tree);
+    let midiMessage = "MIDI off";
+    function midiStatus(text) {
+        midiMessage = text;
+        label("midiInfo", text);
+        if (SC.$("portState"))
+            label("portState", text);
+    }
+    const midi = new SC.MidiRouter(midiStatus, id => {
+        if (!dialog.open)
+            SC.$(id)?.click();
+    }, ports);
+    function ports() {
+        if (!SC.$("ports"))
+            return;
+        const access = midi.access;
+        if (!access)
+            return;
+        html("ports", `<div class="config"><label>Input <select id="inPort"><option value="*">All inputs</option><option value="">Off</option></select></label>
+      <label>Output <select id="outPort"><option value="">Off</option></select></label>
+      <label><input type="checkbox" id="sendClock" ${midi.clock ? "checked" : ""}> Send clock</label>
+      <button class="plain" id="silence">Panic</button></div>
+      <p>Set channels per musician in Configure. Mute master audio for external playback. Reopen Session to change devices.</p>
+      <details ${midi.learning >= 0 ? "open" : ""}><summary>MIDI Learn · click a command, then play a note</summary>
+      <div class="config">${midi.map.map((n, i) => `<button class="plain" id="learn${i}">${i < 4 ? "Move " + (i + 1) : SC.commands[i]} · ${midi.learning === i ? "Listening…" : n < 0 ? "–" : n}</button>`).join("")}
+      <button class="plain" id="factory">Reset mapping</button></div></details>`);
+        access.inputs.forEach(p => SC.$("inPort").add(new Option(p.name || p.id, p.id)));
+        access.outputs.forEach(p => SC.$("outPort").add(new Option(p.name || p.id, p.id)));
+        SC.input("inPort").value = midi.source;
+        SC.input("outPort").value = midi.output?.id ?? "";
+        SC.input("inPort").onchange = () => { midi.source = SC.input("inPort").value; midi.refresh(); };
+        SC.input("outPort").onchange = () => { midi.select(access.outputs.get(SC.input("outPort").value)); midi.refresh(); };
+        SC.input("sendClock").onchange = () => { midi.panic(); midi.clock = SC.input("sendClock").checked; };
+        click("silence", () => { stop(true); midiStatus("Panic · playback stopped"); });
+        click("factory", () => { midi.learning = -1; midi.map = SC.factoryMap(); ports(); });
+        midi.map.forEach((_, i) => click("learn" + i, () => { midi.learning = midi.learning === i ? -1 : i; ports(); }));
+    }
+    window.addEventListener("pagehide", () => midi.panic());
+    click("panic", () => stop(true));
+    dialog.addEventListener("close", () => { midi.learning = -1; });
     function session() {
         modal("Session", `<h3>Orchestra</h3><p>Save the current score, settings and any recorded bars as a local JSON file.</p>
       <div class="actions"><button class="plain" id="save">Save session</button><button class="plain" id="load">Load session</button><input hidden id="file" type="file" accept=".json"></div>
       <h3>Symbolic recording</h3><p>${tape.length} bars recorded. Use the red circle to capture complete bars. Record again to append.</p>
       <div class="actions"><button class="primary" id="replay" ${!tape.length ? "disabled" : ""}>Replay</button><button class="plain" id="clear" ${!tape.length ? "disabled" : ""}>Clear recording</button></div>
       <div class="actions"><button class="plain" id="bounce" ${!tape.length ? "disabled" : ""}>Export WAV</button>
-      <button class="plain" id="midi">Connect MIDI</button></div><p id="exportInfo">MIDI notes 60–63 choose moves, 64 holds, 65 resamples. WAV includes a four-second tail.</p>
+      <button class="plain" id="smf" ${!tape.length ? "disabled" : ""}>Export MIDI</button><button class="plain" id="midi">Connect MIDI</button></div><p id="portState" role="status"></p><div id="ports"></div><p id="exportInfo">Close Session to conduct. MIDI notes 60–63 choose moves, 64 holds, 65 resamples. WAV includes a four-second tail.</p>
       <h3>New performance</h3><div class="config"><label>Seed <input id="seed" style="width:130px" type="number" value="${seed}" min="0" max="4294967295"></label><button class="plain" id="fresh">Reset orchestra</button></div>`);
         click("bounce", async () => {
             SC.input("bounce").disabled = true;
@@ -1993,29 +2789,12 @@ var SC=createEngine();
                     SC.input("bounce").disabled = false;
             }
         });
-        click("midi", async () => {
-            try {
-                const access = await navigator.requestMIDIAccess();
-                let count = 0;
-                access.inputs.forEach(device => {
-                    count++;
-                    device.onmidimessage = e => {
-                        const [status, note, velocity] = e.data ?? [];
-                        if ((status & 240) !== 144 || !velocity || dialog.open)
-                            return;
-                        const id = ["choice0", "choice1", "choice2", "choice3", "hold", "shuffle"][note - 60];
-                        if (id)
-                            SC.$(id)?.click();
-                    };
-                });
-                label("exportInfo", count ? count + " MIDI inputs connected. Close Session to conduct." : "No MIDI inputs available.");
-            }
-            catch {
-                label("exportInfo", "MIDI requires browser support, a secure context and device permission.");
-            }
-        });
+        label("portState", midiMessage);
+        ports();
+        click("midi", () => midi.connect());
+        click("smf", () => download(new Blob([SC.midiFile(tape)], { type: "audio/midi" }), "conductor-" + seed + ".mid"));
         click("save", () => {
-            const data = { ...SC.versions, settings, preferences: engine.snapshot.preferences, forks: engine.snapshot.forks, cursor: engine.snapshot.cursor, score, seed, round, past, model: model(), explore: value("explore"), rate: rate(), auto: auto(), bpm: tempoValue(), tape, mix: mix() };
+            const data = { ...SC.versions, form: engine.snapshot.form, bookmarks, mapping: midi.map, settings, preferences: engine.snapshot.preferences, forks: engine.snapshot.forks, cursor: engine.snapshot.cursor, score, seed, round, past, model: model(), explore: value("explore"), rate: rate(), auto: auto(), bpm: tempoValue(), tape, mix: mix() };
             download(new Blob([JSON.stringify(data)], { type: "application/json" }), "conductor-" + seed + ".json");
         });
         click("load", () => SC.input("file").click());
@@ -2043,8 +2822,10 @@ var SC=createEngine();
                 for (const id of ["model", "explore", "rate", "bpm"])
                     SC.input(id).value = d[id];
                 SC.$("auto").setAttribute("aria-checked", String(d.auto));
+                bookmarks = d.bookmarks ?? [];
+                midi.map = d.mapping ?? SC.factoryMap();
                 settings = d.settings;
-                resetView("Loaded session", d.mix, d.forks, d.cursor, d.preferences);
+                resetView("Loaded session", d.mix, d.forks, d.cursor, d.preferences, d.form);
             }
             catch {
                 alert("Invalid or unsupported session file.");
@@ -2074,7 +2855,7 @@ var SC=createEngine();
             resetView("Initial state", [1, 1, 1, 1]);
         });
     }
-    function resetView(title, levels, forks, cursor = 0, preferences = SC.neutral()) {
+    function resetView(title, levels, forks, cursor = 0, preferences = SC.neutral(), form = SC.emptyForm()) {
         dialog.close();
         hold = false;
         solos.clear();
@@ -2082,6 +2863,7 @@ var SC=createEngine();
         levels.forEach((x, i) => { if (!x)
             mutes.add(i); });
         engine = new SC.Conductor(score, seed, past, round, model(), value("explore"), settings, forks, cursor, preferences);
+        engine.setForm(form);
         sync();
         move = title;
         dirty = true;
@@ -2131,7 +2913,7 @@ var SC=createEngine();
     SC.input("explore").oninput = exploration;
     SC.input("explore").onchange = resample;
     SC.input("rate").onchange = () => { engine.resetAge(); sync(); state(); };
-    const tempoValue = () => SC.int(value("bpm"), 20, 140) ? value("bpm") : current?.bpm ?? 72;
+    function tempoValue() { return SC.int(value("bpm"), 20, 140) ? value("bpm") : current?.bpm ?? 72; }
     function tempo(x) { SC.input("bpm").value = String(SC.clamp(Math.round(x), 20, 140)); }
     SC.input("bpm").onchange = () => tempo(value("bpm"));
     click("minus", () => tempo(value("bpm") - 1));

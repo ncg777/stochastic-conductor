@@ -4,10 +4,11 @@ declare namespace SC {
 declare namespace SC {
     const notes: string[];
     const roles: readonly ["Drone", "Chords", "Arpeggio", "Melody", "Pulse", "Texture"];
-    const patches: readonly ["Velvet", "Reed", "Glass", "Mallet", "Sub", "Dust", "Air", "Pluck"];
+    const patches: readonly ["Velvet", "Reed", "Glass", "Mallet", "Sub", "Dust", "Air", "Pluck", "Prism", "Orbit"];
     type Patch = typeof patches[number];
     interface Player {
         id?: number;
+        channel?: number;
         rhythm?: Rhythm;
         source?: number;
         relation?: Relation;
@@ -42,6 +43,7 @@ declare namespace SC {
         mix: number[];
     }
     interface Event {
+        channel?: number;
         beat: number;
         length: number;
         pitch: number;
@@ -78,16 +80,18 @@ declare namespace SC {
     const fullName: (pcs: number[]) => string;
     function harmonic(pcs: number[]): string[];
     function parseForte(key: string): number[] | undefined;
+    function relatedZ(pcs: number[]): number[][];
     function related(pcs: number[], mode: string): number[][];
     function allocation(s: Score, i: number): number;
     function redistribute(s: Score, action: string): void;
     function changeField(s: Score, pcs: number[]): void;
 }
 declare namespace SC {
-    export const rhythms: readonly ["Pattern", "Euclidean", "Walsh", "Sparse", "Free"];
+    export const rhythms: readonly ["Pattern", "Euclidean", "Walsh", "Sparse", "Free", "Polynomial"];
     export const relations: readonly ["Imitation", "Canon", "Response"];
     export type Relation = typeof relations[number];
     export interface Rhythm {
+        coefficients?: number[];
         kind: typeof rhythms[number];
         period: number;
         amount: number;
@@ -116,6 +120,49 @@ declare namespace SC {
     export {};
 }
 declare namespace SC {
+    const factorial: (n: number) => number;
+    function wordCount(counts: number[]): number;
+    function wordAt(counts: number[], rank: number): number[];
+    function wordRank(word: number[], counts: number[]): number;
+    const balanced: (n: number) => number[];
+    function partition(s: Score, rank: number): void;
+    function permuteSteps(g: Group, rank: number): void;
+    const motions: readonly ["Static", "Phase", "Register", "Density", "Walsh", "Euclidean", "Lehmer", "Polynomial"];
+    interface SectionRule {
+        kind: typeof motions[number];
+        every: number;
+        chance: number;
+    }
+    interface Scene {
+        name: string;
+        bars: number;
+        forte: string;
+        bpm: number;
+        density: number;
+    }
+    interface Form {
+        enabled: boolean;
+        loop: boolean;
+        scenes: Scene[];
+        rules: SectionRule[];
+    }
+    function emptyForm(): Form;
+    function formOK(f: Form): boolean;
+    function sceneAt(form: Form, position: number): {
+        scene: Scene;
+        offset: number;
+    } | undefined;
+    function orchestrate(score: Score, f: Form, pos: number, seed: number): Score;
+    function destination(s: Score, scene: Scene): Move;
+}
+declare namespace SC {
+    function polynomial(n: number, coefficients: number[]): number[] | undefined;
+    function coefficients(text: string): number[];
+    function randomPolynomial(n: number, rng: () => number): number[];
+    function mapPattern(g: Group, order: number[]): void;
+    function permutationPanel(s: Score, refresh: (pcs: number[]) => void): () => number[] | undefined;
+}
+declare namespace SC {
     export interface Move {
         revision?: number;
         features?: Features;
@@ -127,7 +174,7 @@ declare namespace SC {
         weight: number;
         family: number;
     }
-    export type Model = "Uniform" | "Boltzmann" | "Continuity";
+    export type Model = "Novelty" | "Uniform" | "Boltzmann" | "Continuity";
     type Emit = (title: string, detail: string, cost: number, edit: (s: Score) => void) => void;
     export type Operator = (s: Score, r: () => number, emit: Emit, past: Score[]) => void;
     export const operators: Operator[];
@@ -157,10 +204,13 @@ declare namespace SC {
         terms: (f: Features, cost: number) => Record<string, number>;
     }
     export const models: Record<Model, Scorer>;
+    export const traits: readonly ["common", "distance", "onset", "register", "texture", "repetition"];
     export interface Preferences {
         enabled: boolean;
         counts: number[];
+        weights?: number[];
     }
+    export function learnChoice(p: Preferences, chosen: Move, choices: Move[]): void;
     export const neutral: () => Preferences;
     export const preferencesOK: (p: Preferences) => boolean;
     export function propose(score: Score, seed: number, past: Score[], model: Model, explore: number, settings?: {
@@ -203,6 +253,9 @@ declare namespace SC {
         private pending?;
         private learnPending;
         configureLearning(p: Preferences): void;
+        private form;
+        private position;
+        setForm(form: Form): void;
         private hold;
         private age;
         private bar;
@@ -220,6 +273,8 @@ declare namespace SC {
             budget: number;
         }, forks?: Fork[], cursor?: number, preferences?: Preferences);
         get snapshot(): {
+            readonly form: Form;
+            readonly position: number;
             readonly preferences: Preferences;
             readonly score: Score;
             readonly pending: Move | undefined;
@@ -272,6 +327,46 @@ declare namespace SC {
     function migrate(d: any): any;
 }
 declare namespace SC {
+    const commands: string[];
+    const factoryMap: () => number[];
+    type MidiNote = {
+        beat: number;
+        end: number;
+        ch: number;
+        key: number;
+        velocity: number;
+    };
+    function midiNotes(b: Bar, events?: Event[]): MidiNote[];
+    function midiFile(tape: Bar[]): Uint8Array;
+    class MidiRouter {
+        private status;
+        private command;
+        private update;
+        access?: MIDIAccess;
+        output?: MIDIOutput;
+        source: string;
+        map: number[];
+        learning: number;
+        clock: boolean;
+        private running;
+        private used;
+        private releases;
+        private inputPorts;
+        constructor(status: (text: string) => void, command: (id: string) => void, update: () => void);
+        connect(): Promise<void>;
+        refresh(): void;
+        select(port?: MIDIOutput): void;
+        receive(data: Uint8Array): void;
+        private queue;
+        private timer;
+        private flush;
+        private send;
+        begin(b: Bar, events: Event[], start: number, ctx: Clock): void;
+        play(e: Event, t: number, ctx: Clock): void;
+        panic(): void;
+    }
+}
+declare namespace SC {
     interface Clock {
         readonly currentTime: number;
     }
@@ -313,13 +408,14 @@ declare namespace SC {
         private getBar;
         private done;
         private clock;
+        private midi?;
         start: number;
         next: number;
         period: number;
         timer: number;
         events: Event[];
         index: number;
-        constructor(synth: Renderer, getBar: () => Bar | undefined, done: () => void, clock?: Clock);
+        constructor(synth: Renderer, getBar: () => Bar | undefined, done: () => void, clock?: Clock, midi?: MidiRouter | undefined);
         late: number;
         peak: number;
         private generation;

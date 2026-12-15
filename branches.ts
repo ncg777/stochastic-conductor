@@ -1,12 +1,17 @@
 namespace SC {
   export interface Move {revision?:number; features?:Features; terms?:Record<string,number>; title:string; detail:string; score:Score; cost:number; weight:number; family:number}
-  export type Model="Uniform"|"Boltzmann"|"Continuity"
+  export type Model="Novelty"|"Uniform"|"Boltzmann"|"Continuity"
   type Emit=(title:string,detail:string,cost:number,edit:(s:Score)=>void)=>void
   export type Operator=(s:Score,r:()=>number,emit:Emit,past:Score[])=>void
   const pick=<T>(a:T[],r:()=>number)=>a[Math.floor(r()*a.length)]
   const names=(pcs:number[])=>pcs.map(x=>notes[x]).join("  ")
   const harmony:Operator=({pcs},r,emit)=>{
     const extra=pick(notes.map((_,i)=>i).filter(x=>!pcs.includes(x)),r), old=pick(pcs,r)
+    const partners=relatedZ(pcs)
+    if(partners.length){
+      const z=pick(partners,r)
+      emit("Z relation","Same interval vector · "+fullName(z),.62,s=>changeField(s,z))
+    }
     const shift=pick([-5,-2,-1,1,2,5,7],r)
     const set=(title:string,detail:string,cost:number,a:number[])=>emit(title,detail,cost,s=>{changeField(s,a.sort((a,b)=>a-b))})
     if(pcs.length<12)set("Harmonic bloom","Add "+notes[extra]+" to the collection",.24,[...pcs,extra])
@@ -15,22 +20,23 @@ namespace SC {
     set("Transpose","Shift all voices "+(shift>0?"+":"")+shift+" semitones",.45+Math.abs(shift)/20,pcs.map(x=>mod(x+shift)))
   }
   const rhythm:Operator=({groups},r,emit)=>{
+    const section=Math.floor(r()*groups.length)
+    const a=randomPolynomial(16,r)
+    emit("Polynomial",groups[section].name+" · ["+a.join(", ")+"] mod 16",.56,s=>mapPattern(s.groups[section],polynomial(16,a)!))
     groups.forEach((g,i)=>{
       const shift=pick([1,2,3,5],r)
       emit("Phase shift",g.name+" · rotate "+shift+(shift===1?" step":" steps"),.24+shift/20,s=>{
         for(const p of s.groups[i].players) if(!p.source&&(!p.rhythm||p.rhythm.kind==='Pattern'))p.pattern=p.pattern.map(x=>mod(x+shift,16)).sort((a,b)=>a-b)
       })
-      const order=Array.from({length:16},(_,j)=>j)
-      for(let j=15;j>0;j--){
-        const k=Math.floor(r()*(j+1))
-        ;[order[k],order[j]]=[order[j],order[k]]
-      }
-      emit("Rhythm shuffle",g.name+" · permute onsets",.68,s=>{
-        for(const p of s.groups[i].players) if(!p.source&&(!p.rhythm||p.rhythm.kind==='Pattern'))p.pattern=p.pattern.map(x=>order[x]).sort((a,b)=>a-b)
-      })
+      const rank=Math.floor(r()*factorial(16))
+      emit("Rhythm shuffle",g.name+" · Lehmer #"+rank,.68,s=>permuteSteps(s.groups[i],rank))
     })
   }
-  const texture:Operator=({groups},r,emit)=>{
+  const texture:Operator=({groups,pcs},r,emit)=>{
+    if(pcs.length>=4){
+      const rank=Math.floor(r()*wordCount(balanced(pcs.length)))
+      emit("Partition","Balanced allocation #"+rank,.55,s=>partition(s,rank))
+    }
     groups.forEach((g,i)=>{
       for(const delta of [-20,20]){
         const next=g.activity+delta
@@ -85,6 +91,9 @@ namespace SC {
   export type Features=ReturnType<typeof features>
   export interface Scorer {id:string;version:number;controls:string[];terms:(f:Features,cost:number)=>Record<string,number>}
   export const models:Record<Model,Scorer>={
+    Novelty:{id:"novelty",version:1,controls:["explore"],terms:f=>({
+      memory:f.repetition*.16,proximity:1/(1+f.distance),rhythm:.5/(1+f.onset),register:.25/(1+f.register)
+    })},
     Uniform:{id:"uniform",version:1,controls:[],terms:()=>({uniform:0})},
     Boltzmann:{id:"boltzmann",version:1,controls:["explore"],terms:(_,cost)=>({operator:cost})},
     Continuity:{id:"continuity",version:1,controls:["explore"],terms:f=>({
@@ -92,9 +101,30 @@ namespace SC {
       texture:f.texture*.18,repetition:f.repetition*.04,shared:1/(1+f.common)
     })}
   }
-  export interface Preferences {enabled:boolean;counts:number[]}
+  export const traits=["common","distance","onset","register","texture","repetition"] as const
+  export interface Preferences {enabled:boolean;counts:number[];weights?:number[]}
+  function normalized(f:Features){
+    const scale=[12,12,32,4,4,16]
+    return traits.map((k,i)=>Math.min(1,f[k]/scale[i]))
+  }
+  const dot=(a:number[],b:number[])=>a.reduce((sum,x,i)=>sum+x*b[i],0)
+  // One bounded pairwise logistic update per committed human selection.
+  export function learnChoice(p:Preferences,chosen:Move,choices:Move[]){
+    if(!p.enabled||!chosen.features||choices.length<2)return
+    const weights=p.weights??traits.map(()=>0)
+    const selected=normalized(chosen.features)
+    const gradient=traits.map(()=>0)
+    for(const other of choices){
+      if(other===chosen||!other.features)continue
+      const difference=normalized(other.features).map((v,i)=>selected[i]-v)
+      const loss=1/(1+Math.exp(dot(weights,difference)))
+      difference.forEach((x,i)=>gradient[i]+=x*loss)
+    }
+    p.weights=weights.map((w,i)=>clamp(.996*w+.15*gradient[i]/(choices.length-1),-2,2))
+  }
   export const neutral=():Preferences=>({enabled:false,counts:[0,0,0,0]})
-  export const preferencesOK=(p:Preferences)=>!!p&&typeof p.enabled==="boolean"&&Array.isArray(p.counts)&&p.counts.length===4&&p.counts.every(x=>int(x,0,9999))
+  export const preferencesOK=(p:Preferences)=>!!p&&typeof p.enabled==="boolean"&&Array.isArray(p.counts)&&p.counts.length===4&&p.counts.every(x=>int(x,0,9999))&&
+    (p.weights===undefined||Array.isArray(p.weights)&&p.weights.length===traits.length&&p.weights.every(x=>Number.isFinite(x)&&Math.abs(x)<=2))
   export function propose(score:Score,seed:number,past:Score[],model:Model,explore:number,settings=defaults,revision=0,preferences=neutral()){
     const rng=random(seed), seen=new Set([JSON.stringify(score)])
     const pool:Move[]=[], choices:Move[]=[], rejected:Record<string,number>={}
@@ -114,6 +144,7 @@ namespace SC {
       if(settings.novelty&&past.slice(-settings.novelty).some(s=>JSON.stringify(s)===id))return reject("Recent score")
       const terms=models[model].terms(f,cost)
       if(preferences.enabled&&model==="Continuity"){
+        if(preferences.weights)terms.learned=-.1*dot(preferences.weights,normalized(f))
         const counts=preferences.counts
         terms.preference=.25*(Math.max(...counts)-counts[family])/(4+counts.reduce((a,b)=>a+b,0))
       }

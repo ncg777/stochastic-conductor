@@ -41,6 +41,9 @@ namespace SC {
   }
   function state(){
     const s=replaying&&current?current.score:score
+    const {form,position}=engine.snapshot
+    const active=sceneAt(form,Math.max(0,position-1))
+    label("sceneInfo",replaying?"Replay":active?active.scene.name+" · "+(active.offset+1)+"/"+active.scene.bars+" · "+(active.scene.bpm||tempoValue())+" BPM":form.enabled?"Section rules on":"")
     const [,title]=harmonic(s.pcs)
     label("forte",fullName(s.pcs))
     label("set",title)
@@ -80,7 +83,7 @@ namespace SC {
       for(const [k,set] of [["M",mutes],["S",solos]] as const) click(k+i,()=>{
         if(replaying) return notify("Recorded mix is playing")
         set.has(i)?set.delete(i):set.add(i)
-        synth?.mix(mix())
+        midi.panic();synth?.mix(mix())
         groups()
       })
       if(opened.has(i)) g.players.forEach((p,j)=>click("p"+i+j,()=>{
@@ -139,9 +142,11 @@ namespace SC {
     html("listen"+i,icon("stop"))
   }
   async function previewScores(scores:Score[]){
+    await previewBarsOnly(previewBars(scores,seed,bar,tempoValue(),mix(),engine.snapshot.memory))
+  }
+  async function previewBarsOnly(bars:Bar[]){
     endPreview()
     const token=previewToken
-    const bars=previewBars(scores,seed,bar,tempoValue(),mix(),engine.snapshot.memory)
     previewSynth??=new Synth()
     await previewSynth.ctx.resume()
     if(token!==previewToken)return
@@ -157,7 +162,7 @@ namespace SC {
     if(playing||token!==playToken)return
     volume()
     playing=true
-    clock=new Transport(synth,nextBar,()=>stop(true))
+    clock=new Transport(synth,nextBar,()=>stop(true),synth.ctx,midi)
     clock.run()
     state()
   }
@@ -165,6 +170,7 @@ namespace SC {
     endPreview()
     playToken++
     clock?.stop()
+    if(!clock)midi.panic()
     playing=false
     if(reset||replaying){
       engine.rewind();sync()
@@ -198,7 +204,7 @@ namespace SC {
         <button id="hex" class="plain">6-20</button><button id="diatonic" class="plain">7-35</button>
         <button id="lower" class="plain">−1</button><button id="raise" class="plain">+1</button></div>
       </fieldset>
-      <div id="matrix"></div>
+      <div id="permutations"></div><div id="matrix"></div>
       ${draft.groups.map((g,i)=>`<fieldset><div class="config">
         <input aria-label="Section name" type="text" maxlength="30" id="name${i}" value="${esc(g.name)}">
         <label>Level <input type="number" id="level${i}" value="${g.level}" min="0" max="100"></label>
@@ -209,9 +215,11 @@ namespace SC {
         <input type="text" aria-label="Musician name" maxlength="30" id="n${i}${j}" value="${esc(p.name)}">
         <select aria-label="Instrument" id="patch${i}${j}">${options(patches,p.patch)}</select>
         <select aria-label="Behaviour" id="role${i}${j}">${options(roles,p.role)}</select>
+        <label>MIDI <input type="number" title="Channel 1–16, 0 disables MIDI" min="0" max="16" id="ch${i}${j}" value="${p.channel??(i*4+j+1)}"></label>
         <label>Oct <input id="oct${i}${j}" type="number" min="2" max="6" value="${p.octave}"></label>
         <button id="remove${i}${j}" aria-label="Remove" ${g.players.length===1?"disabled":""}>${icon("close")}</button></div><div id="parts${i}${j}"></div>`).join("")}</fieldset>`).join("")}
         <div class="applyBar"><div id="error" role="alert"></div><button class="plain" id="hearDraft">Preview 2 bars</button><button class="primary" id="apply">Apply orchestra</button></div>`)
+      const updateOrder=permutationPanel(draft,pitches)
       function pitches(pcs:number[]){
         if(!pcs.length)return label("error","Keep at least one pitch.")
         label("error","")
@@ -219,7 +227,7 @@ namespace SC {
         notes.forEach((_,i)=>$("pc"+i).setAttribute("aria-pressed",String(pcs.includes(i))))
         label("collection",fullName(pcs)+" · "+harmonic(pcs)[1])
         picker(draft,pitches)
-        matrix(draft)
+        matrix(draft);updateOrder()
       }
       pitches(draft.pcs)
       notes.forEach((_,i)=>click("pc"+i,()=>pitches(draft.pcs.includes(i)?draft.pcs.filter(x=>x!==i):[...draft.pcs,i])))
@@ -232,7 +240,7 @@ namespace SC {
         click("add"+i,()=>{
           if(!readField())return
           read()
-          g.players.push({...structuredClone(g.players[0]),id:nextId++,name:"Voice "+(g.players.length+1)})
+          g.players.push({...structuredClone(g.players[0]),id:nextId++,channel:undefined,name:"Voice "+(g.players.length+1)})
           draw()
         })
         g.players.forEach((p,j)=>click("remove"+i+j,()=>{
@@ -253,7 +261,7 @@ namespace SC {
       click("apply",()=>{
         if(!readField())return
         read()
-        if(!valid(draft))return label("error","Check coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.")
+        if(!valid(draft))return label("error","Check polynomial permutations, coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.")
         choose({title:"Orchestra edit",score:draft,family:2,weight:1,cost:0,detail:""})
         dialog.close()
       })
@@ -266,6 +274,7 @@ namespace SC {
         g.players.forEach((p,j)=>{
           p.name=input("n"+i+j).value
           p.enabled=input("on"+i+j).checked
+          p.channel=value("ch"+i+j)
           p.octave=value("oct"+i+j)
           p.role=input("role"+i+j).value as Player["role"]
           p.patch=input("patch"+i+j).value as Patch
@@ -326,6 +335,7 @@ namespace SC {
       <button class="plain" id="preset">Save personality</button><button class="plain" id="restore">Load</button><input type="file" id="presetFile" accept=".json" hidden></div>
       <label><input type="checkbox" id="learn" ${preferences.enabled?"checked":""}> Learn from committed card choices for Continuity</label>
       <div class="actions">${["Harmony","Rhythm","Texture","Register"].map((name,i)=>name+" "+preferences.counts[i]).join(" · ")} <button class="plain" id="forget">Forget choices</button></div>
+      <p>Learned weights · positive values favor larger features. ${traits.map((k,i)=>k+" "+(preferences.weights?.[i]??0).toFixed(3)).join(" · ")}</p>
       <div id="problem" role="alert"></div>
       <p>${Object.entries(result.rejected).map(([k,v])=>k+" × "+v).join(" · ")||"No rejections"}</p></fieldset>
       <fieldset><legend>Forks &amp; lookahead</legend>
@@ -350,7 +360,7 @@ namespace SC {
     function preferencesChanged(p:Preferences){
       engine.configureLearning(p);sync();cards();state();lab()
     }
-    input("learn").onchange=()=>preferencesChanged({enabled:input("learn").checked,counts:preferences.counts})
+    input("learn").onchange=()=>preferencesChanged({...preferences,enabled:input("learn").checked})
     click("forget",()=>preferencesChanged(neutral()))
     click("update",()=>update(read()))
     click("resetOptions",()=>update({...defaults}))
@@ -388,13 +398,187 @@ namespace SC {
     })
   }
 
+  let bookmarks:Score[]=[]
+  function openForm(){
+    if(replaying)return notify("Stop replay to edit form")
+    editing=true
+    const f=structuredClone(engine.snapshot.form)
+    const scene=():Scene=>({name:"Scene "+(f.scenes.length+1),bars:8,forte:fullName(score.pcs),bpm:0,density:100})
+    function read(){
+      f.enabled=input("enableForm").checked
+      f.loop=input("loopForm").checked
+      f.scenes.forEach((x,i)=>{
+        x.name=input("scene"+i).value.trim()
+        x.bars=value("length"+i)
+        x.forte=input("target"+i).value.trim()
+        x.bpm=value("tempo"+i)
+        x.density=value("density"+i)
+      })
+      f.rules.forEach((x,i)=>{
+        x.kind=input("motion"+i).value as SectionRule["kind"]
+        x.every=value("every"+i)
+        x.chance=value("chance"+i)
+      })
+    }
+    function timeline(){
+      const length=f.scenes.reduce((n,x)=>n+x.bars,0)
+      label("formLength",length+" bars"+(f.loop?" · looping":""))
+      html("timeline",f.scenes.map((x,i)=>`<span style="flex:${clamp(x.bars,1,1024)};background:var(--c${i%4})" title="${esc(x.name)}">${esc(x.name)}</span>`).join(""))
+    }
+    function draw(){
+      modal("Musical form",`<div class="config"><label><input type="checkbox" id="enableForm" ${f.enabled?"checked":""}> Enable form</label>
+        <label><input type="checkbox" id="loopForm" ${f.loop?"checked":""}> Loop</label><b id="formLength"></b></div>
+        <div id="timeline"></div>
+        <p>Each scene sets a starting harmony. Leave Forte blank to continue the previous field. BPM 0 follows the transport. Auto may branch within a scene. Hold freezes the form.</p>
+        <div id="scenes">${f.scenes.map((x,i)=>`<div class="config sceneRow" style="border-left-color:var(--c${i%4})">
+          <label>Name <input type="text" id="scene${i}" maxlength="24" value="${esc(x.name)}"></label>
+          <label>Bars <input type="number" id="length${i}" min="1" max="1024" value="${x.bars}"></label>
+          <label>Forte <input type="text" id="target${i}" value="${esc(x.forte)}"></label>
+          <label>BPM <input type="number" min="0" max="140" id="tempo${i}" value="${x.bpm}"></label>
+          <label>Density % <input type="number" min="1" max="150" id="density${i}" value="${x.density}"></label>
+          <button id="up${i}" ${i?"":"disabled"} aria-label="Move scene up">↑</button>
+          <button id="delete${i}" aria-label="Remove scene">×</button></div>`).join("")}</div>
+        <div class="actions"><button class="plain" id="addScene" ${f.scenes.length>=32?"disabled":""}>+ Scene</button>
+        <button class="plain" id="example">Load 6-20 excursion</button></div>
+        <fieldset><legend>Independent section decisions</legend>
+        ${f.rules.map((r,i)=>`<div class="config"><b>${esc(score.groups[i].name)}</b>
+          <select aria-label="Section motion" id="motion${i}">${motions.map(m=>`<option ${m===r.kind?"selected":""}>${m}</option>`).join("")}</select>
+          <label>Every <input type="number" min="1" max="128" id="every${i}" value="${r.every}"> bars</label>
+          <label>Chance % <input type="number" min="0" max="100" id="chance${i}" value="${r.chance}"></label></div>`).join("")}
+        <p>Phase, Polynomial and Lehmer transform stored patterns. Walsh and Euclidean replace them. Followers keep their source timing.</p></fieldset>
+        <div class="applyBar"><span id="formError" role="alert"></span><button id="previewForm" class="plain">Hear opening</button><button class="primary" id="applyForm">Apply &amp; restart form</button></div>`)
+      timeline()
+      $("scenes").oninput=()=>{read();timeline()}
+      input("loopForm").onchange=()=>{read();timeline()}
+      click("addScene",()=>{read();f.scenes.push(scene());f.enabled=true;draw()})
+      f.scenes.forEach((_,i)=>{
+        click("delete"+i,()=>{read();f.scenes.splice(i,1);draw()})
+        click("up"+i,()=>{read();f.scenes.splice(i-1,0,...f.scenes.splice(i,1));draw()})
+      })
+      click("example",()=>{
+        f.enabled=f.loop=true
+        f.scenes=[
+          {name:"Origin",bars:8,forte:"6-20",bpm:48,density:95},
+          {name:"Thin air",bars:4,forte:"4-z15A",bpm:36,density:45},
+          {name:"Reflection",bars:4,forte:"4-z29B.03",bpm:36,density:70},
+          {name:"Return",bars:8,forte:"6-20",bpm:48,density:110}]
+        f.rules=emptyForm().rules
+        f.rules[1].kind="Register";f.rules[2].kind="Euclidean";f.rules[3].kind="Lehmer"
+        draw()
+      })
+      function check(){
+        read()
+        if(formOK(f))return true
+        label("formError","Check names, Forte numbers, ranges and BPM (0 or 20–140).")
+        return false
+      }
+      click("previewForm",()=>{
+        if(!check())return
+        const test=new Conductor(score,seed)
+        test.setForm(f)
+        previewBarsOnly(Array.from({length:4},()=>test.advance(false,rate(),tempoValue(),mix())))
+      })
+      click("applyForm",()=>{
+        if(!check())return
+        engine.setForm(f);sync();cards();state();dialog.close()
+      })
+    }
+    draw()
+  }
+
+  function tree(){
+    if(replaying)return notify("Stop replay to explore forks")
+    const {forks,cursor,revision,preferences}=engine.snapshot
+    const choices=result.choices
+    const paths=choices.map(m=>[m])
+    const children=choices.map((m,i)=>propose(m.score,seed+round+i,[...past.slice(-15),score],model(),value("explore"),settings,revision,preferences).choices)
+    const node=(path:Move[])=>{
+      const index=paths.push(path)-1,m=path.at(-1)!
+      return `<button class="branchNode" id="node${index}"><b>${fullName(m.score.pcs)}</b>${esc(m.title)}</button>`
+    }
+    modal("Decision tree",`<div class="actions"><button class="plain" id="pin">Bookmark current score</button><span id="pinCount"></span></div>
+      <div id="bookmarks"></div><div class="treeRoot">#${cursor} · ${fullName(score.pcs)}</div>
+      <div class="treeGrid">${choices.map((m,i)=>`<div style="--branch:var(--c${i})"><button id="node${i}" class="branchNode"><b>${fullName(m.score.pcs)}</b>${esc(m.title)}</button>
+        <div class="twigs">${children[i].map(n=>node([m,n])).join("")}</div></div>`).join("")}</div>
+      <div class="applyBar"><span id="pathLabel">Select a branch to hear its path</span><button id="hearPath" class="plain" disabled>Hear</button><button id="takePath" class="primary" disabled>Conduct</button></div>
+      <details><summary>Committed forks · ${forks.length}</summary><div id="history"></div></details>`)
+    function recall(s:Score,title:string){
+      choose({score:s,title,detail:"",weight:1,cost:0,family:3});dialog.close()
+    }
+    function pins(){
+      label("pinCount",bookmarks.length+" / 32")
+      input("pin").disabled=bookmarks.length>=32
+      html("bookmarks",bookmarks.map((s,i)=>`<div class="actions"><button class="plain" id="mark${i}">${i+1} · ${fullName(s.pcs)}</button><button id="unmark${i}" aria-label="Delete bookmark">×</button></div>`).join(""))
+      bookmarks.forEach((s,i)=>{
+        click("mark"+i,()=>recall(s,"Bookmark "+(i+1)))
+        click("unmark"+i,()=>{bookmarks.splice(i,1);pins()})
+      })
+    }
+    pins()
+    const root=score
+    click("pin",()=>{bookmarks.push(root);pins()})
+    const history=forks.slice().reverse()
+    html("history",history.map(f=>`<button id="fork${f.id}">#${f.id} ← ${f.parent<0?"root":f.parent} · ${fullName(f.score.pcs)} · ${esc(f.title)}</button>`).join(""))
+    history.forEach(f=>click("fork"+f.id,()=>recall(f.score,"Fork "+f.id)))
+    paths.forEach((path,i)=>click("node"+i,()=>{
+      document.querySelectorAll(".branchNode").forEach(el=>el.classList.toggle("selected",el.id==="node"+i||el.id==="node"+choices.indexOf(path[0])))
+      label("pathLabel",path.map(m=>m.title).join(" → "))
+      input("hearPath").disabled=input("takePath").disabled=false
+      click("hearPath",()=>previewScores(path.map(m=>m.score)))
+      click("takePath",()=>{
+        if(engine.snapshot.revision!==revision)return label("pathLabel","Score changed. Reopen Tree.")
+        choose(path[0]);engine.follow(path.slice(1),!playing);dialog.close()
+      })
+    }))
+  }
+  click("form",openForm)
+  click("tree",tree)
+
+
+  let midiMessage="MIDI off"
+  function midiStatus(text:string){
+    midiMessage=text
+    label("midiInfo",text)
+    if($("portState"))label("portState",text)
+  }
+  const midi=new MidiRouter(midiStatus,id=>{
+    if(!dialog.open)$(id)?.click()
+  },ports)
+  function ports(){
+    if(!$("ports"))return
+    const access=midi.access
+    if(!access)return
+    html("ports",`<div class="config"><label>Input <select id="inPort"><option value="*">All inputs</option><option value="">Off</option></select></label>
+      <label>Output <select id="outPort"><option value="">Off</option></select></label>
+      <label><input type="checkbox" id="sendClock" ${midi.clock?"checked":""}> Send clock</label>
+      <button class="plain" id="silence">Panic</button></div>
+      <p>Set channels per musician in Configure. Mute master audio for external playback. Reopen Session to change devices.</p>
+      <details ${midi.learning>=0?"open":""}><summary>MIDI Learn · click a command, then play a note</summary>
+      <div class="config">${midi.map.map((n,i)=>`<button class="plain" id="learn${i}">${i<4?"Move "+(i+1):commands[i]} · ${midi.learning===i?"Listening…":n<0?"–":n}</button>`).join("")}
+      <button class="plain" id="factory">Reset mapping</button></div></details>`)
+    access.inputs.forEach(p=>($("inPort") as HTMLSelectElement).add(new Option(p.name||p.id,p.id)))
+    access.outputs.forEach(p=>($("outPort") as HTMLSelectElement).add(new Option(p.name||p.id,p.id)))
+    input("inPort").value=midi.source
+    input("outPort").value=midi.output?.id??""
+    input("inPort").onchange=()=>{midi.source=input("inPort").value;midi.refresh()}
+    input("outPort").onchange=()=>{midi.select(access.outputs.get(input("outPort").value));midi.refresh()}
+    input("sendClock").onchange=()=>{midi.panic();midi.clock=input("sendClock").checked}
+    click("silence",()=>{stop(true);midiStatus("Panic · playback stopped")})
+    click("factory",()=>{midi.learning=-1;midi.map=factoryMap();ports()})
+    midi.map.forEach((_,i)=>click("learn"+i,()=>{midi.learning=midi.learning===i?-1:i;ports()}))
+  }
+  window.addEventListener("pagehide",()=>midi.panic())
+  click("panic",()=>stop(true))
+  dialog.addEventListener("close",()=>{midi.learning=-1})
+
+
   function session(){
     modal("Session",`<h3>Orchestra</h3><p>Save the current score, settings and any recorded bars as a local JSON file.</p>
       <div class="actions"><button class="plain" id="save">Save session</button><button class="plain" id="load">Load session</button><input hidden id="file" type="file" accept=".json"></div>
       <h3>Symbolic recording</h3><p>${tape.length} bars recorded. Use the red circle to capture complete bars. Record again to append.</p>
       <div class="actions"><button class="primary" id="replay" ${!tape.length?"disabled":""}>Replay</button><button class="plain" id="clear" ${!tape.length?"disabled":""}>Clear recording</button></div>
       <div class="actions"><button class="plain" id="bounce" ${!tape.length?"disabled":""}>Export WAV</button>
-      <button class="plain" id="midi">Connect MIDI</button></div><p id="exportInfo">MIDI notes 60–63 choose moves, 64 holds, 65 resamples. WAV includes a four-second tail.</p>
+      <button class="plain" id="smf" ${!tape.length?"disabled":""}>Export MIDI</button><button class="plain" id="midi">Connect MIDI</button></div><p id="portState" role="status"></p><div id="ports"></div><p id="exportInfo">Close Session to conduct. MIDI notes 60–63 choose moves, 64 holds, 65 resamples. WAV includes a four-second tail.</p>
       <h3>New performance</h3><div class="config"><label>Seed <input id="seed" style="width:130px" type="number" value="${seed}" min="0" max="4294967295"></label><button class="plain" id="fresh">Reset orchestra</button></div>`)
     click("bounce",async()=>{
       input("bounce").disabled=true
@@ -405,24 +589,12 @@ namespace SC {
       }catch(e){label("exportInfo",e instanceof Error?e.message:"Offline audio unavailable.")}
       finally{if($("bounce"))input("bounce").disabled=false}
     })
-    click("midi",async()=>{
-      try{
-        const access=await navigator.requestMIDIAccess()
-        let count=0
-        access.inputs.forEach(device=>{
-          count++
-          device.onmidimessage=e=>{
-            const [status,note,velocity]=e.data??[]
-            if((status&240)!==144||!velocity||dialog.open)return
-            const id=["choice0","choice1","choice2","choice3","hold","shuffle"][note-60]
-            if(id)$(id)?.click()
-          }
-        })
-        label("exportInfo",count?count+" MIDI inputs connected. Close Session to conduct.":"No MIDI inputs available.")
-      }catch{label("exportInfo","MIDI requires browser support, a secure context and device permission.")}
-    })
+    label("portState",midiMessage)
+    ports()
+    click("midi",()=>midi.connect())
+    click("smf",()=>download(new Blob([midiFile(tape)],{type:"audio/midi"}),"conductor-"+seed+".mid"))
     click("save",()=>{
-      const data={...versions,settings,preferences:engine.snapshot.preferences,forks:engine.snapshot.forks,cursor:engine.snapshot.cursor,score,seed,round,past,model:model(),explore:value("explore"),rate:rate(),auto:auto(),bpm:tempoValue(),tape,mix:mix()}
+      const data={...versions,form:engine.snapshot.form,bookmarks,mapping:midi.map,settings,preferences:engine.snapshot.preferences,forks:engine.snapshot.forks,cursor:engine.snapshot.cursor,score,seed,round,past,model:model(),explore:value("explore"),rate:rate(),auto:auto(),bpm:tempoValue(),tape,mix:mix()}
       download(new Blob([JSON.stringify(data)],{type:"application/json"}),"conductor-"+seed+".json")
     })
     click("load",()=>input("file").click())
@@ -442,8 +614,10 @@ namespace SC {
         score=d.score;seed=d.seed;round=d.round;past=d.past;tape=d.tape
         for(const id of ["model","explore","rate","bpm"]) input(id).value=d[id]
         $("auto").setAttribute("aria-checked",String(d.auto))
+        bookmarks=d.bookmarks??[]
+        midi.map=d.mapping??factoryMap()
         settings=d.settings
-        resetView("Loaded session",d.mix,d.forks,d.cursor,d.preferences)
+        resetView("Loaded session",d.mix,d.forks,d.cursor,d.preferences,d.form)
       }catch{alert("Invalid or unsupported session file.")}
     }
     click("clear",()=>{if(confirm("Clear all recorded bars?")){recording=false;tape=[];state();session()}})
@@ -456,12 +630,13 @@ namespace SC {
       resetView("Initial state",[1,1,1,1])
     })
   }
-  function resetView(title:string,levels:number[],forks?:Fork[],cursor=0,preferences=neutral()){
+  function resetView(title:string,levels:number[],forks?:Fork[],cursor=0,preferences=neutral(),form=emptyForm()){
     dialog.close()
     hold=false
     solos.clear();mutes.clear()
     levels.forEach((x,i)=>{if(!x)mutes.add(i)})
     engine=new Conductor(score,seed,past,round,model(),value("explore"),settings,forks,cursor,preferences)
+    engine.setForm(form)
     sync();move=title;dirty=true
     groups();cards();state();exploration()
   }
@@ -499,7 +674,7 @@ namespace SC {
   input("explore").oninput=exploration
   input("explore").onchange=resample
   input("rate").onchange=()=>{engine.resetAge();sync();state()}
-  const tempoValue=()=>int(value("bpm"),20,140)?value("bpm"):current?.bpm??72
+  function tempoValue(){return int(value("bpm"),20,140)?value("bpm"):current?.bpm??72}
   function tempo(x:number){input("bpm").value=String(clamp(Math.round(x),20,140))}
   input("bpm").onchange=()=>tempo(value("bpm"))
   click("minus",()=>tempo(value("bpm")-1))

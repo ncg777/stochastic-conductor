@@ -18,6 +18,14 @@ namespace SC {
       this.preferences=structuredClone(p)
       this.resample()
     }
+    private form=emptyForm()
+    private position=0
+    setForm(form:Form){
+      if(!formOK(form))throw Error("Invalid form")
+      this.form=structuredClone(form)
+      this.position=0
+      this.cancel()
+    }
     private hold=false
     private age=0
     private bar=0
@@ -35,7 +43,7 @@ namespace SC {
     }
     get snapshot(){
       const {score,pending,hold,age,bar,move,round,past,result,revision,seed,forks,cursor,memory}=this
-      return immutable({preferences:structuredClone(this.preferences),score,pending,hold,age,bar,move,round,past:past.slice(),result,revision,seed,forks:forks.slice(),cursor,memory} as const)
+      return immutable({form:this.form,position:this.position,preferences:structuredClone(this.preferences),score,pending,hold,age,bar,move,round,past:past.slice(),result,revision,seed,forks:forks.slice(),cursor,memory} as const)
     }
     private generate():ReturnType<typeof propose>{
       try{
@@ -59,7 +67,7 @@ namespace SC {
     cancel(){this.learnPending=false;this.pending=undefined;this.path=[];this.wait=false}
     toggleHold(){this.hold=!this.hold;if(this.hold)this.cancel()}
     resetAge(){this.age=0}
-    rewind(){this.age=this.bar=0;this.memory={};this.cancel()}
+    rewind(){this.position=0;this.age=this.bar=0;this.memory={};this.cancel()}
     choose(m:Move,live:boolean){
       if(m.revision!==undefined&&m.revision!==this.revision||!valid(m.score))return false
       this.path=[];this.wait=false
@@ -71,6 +79,7 @@ namespace SC {
     }
     private commit(m:Move){
       if(this.learnPending){
+        learnChoice(this.preferences,m,this.result.choices)
         this.preferences.counts[m.family]=Math.min(9999,this.preferences.counts[m.family]+1)
         this.learnPending=false
       }
@@ -85,6 +94,10 @@ namespace SC {
       this.resample()
     }
     advance(auto:boolean,rate:number,bpm:number,mix:number[],editing=false):Bar{
+      const running=this.form.enabled&&!this.hold&&!editing
+      const pos=running?this.position:Math.max(0,this.position-1)
+      const cue=sceneAt(this.form,pos)
+      const manual=!!this.pending||!!this.path.length||this.wait
       if(editing){ /* freeze pending decisions while editing */ }
       else if(this.wait)this.wait=false
       else if(this.pending||this.path.length){
@@ -93,9 +106,12 @@ namespace SC {
         this.commit(move)
         this.path=rest
       }
+      else if(running&&cue?.offset===0)this.commit(destination(this.score,cue.scene))
       else if(!this.hold&&auto&&this.age>=rate&&this.result.choices.length)
         this.commit(sample(this.result.choices,random(this.seed^Math.imul(this.bar,104729))))
-      const b={score:this.score,window:this.bar,seed:barSeed(this.seed,++this.bar),bpm,move:this.move,mix,memory:this.memory}
+      const arranged=orchestrate(this.score,this.form,pos,this.seed)
+      if(running&&!manual)this.position++
+      const b={score:arranged,window:this.bar,seed:barSeed(this.seed,++this.bar),bpm:cue?.scene.bpm||bpm,move:this.move,mix,memory:this.memory}
       this.memory=renderWindow(b).memory
       this.age++
       return b
@@ -121,6 +137,9 @@ namespace SC {
       for(const b of d.tape)b.legacy=true
       Object.assign(d,versions,{settings:{...defaults}})
     }
+    if(d.bookmarks!==undefined&&(!Array.isArray(d.bookmarks)||d.bookmarks.length>32||!d.bookmarks.every(valid)))throw Error("Invalid bookmarks")
+    if(d.form!==undefined&&!formOK(d.form))throw Error("Invalid form")
+    if(d.mapping!==undefined&&(!Array.isArray(d.mapping)||d.mapping.length!==commands.length||!d.mapping.every((n:number)=>int(n,-1,127))))throw Error("Invalid mapping")
     d.preferences??=neutral()
     if(!preferencesOK(d.preferences))throw Error('Invalid preference counts')
     if(Object.entries(versions).some(([k,v])=>d[k]!==v)||!settingsOK(d.settings))throw Error("Unsupported version")

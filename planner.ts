@@ -1,8 +1,8 @@
 namespace SC {
-  export const rhythms=["Pattern","Euclidean","Walsh","Sparse","Free"] as const
+  export const rhythms=["Pattern","Euclidean","Walsh","Sparse","Free","Polynomial"] as const
   export const relations=["Imitation","Canon","Response"] as const
   export type Relation=typeof relations[number]
-  export interface Rhythm {kind:typeof rhythms[number];period:number;amount:number}
+  export interface Rhythm {coefficients?:number[];kind:typeof rhythms[number];period:number;amount:number}
   type Note=Pick<Event,"beat"|"length"|"pitch">
   export type Memory=Record<number,Note[]>
   export const musicians=(s:Score)=>s.groups.flatMap(g=>g.players)
@@ -22,6 +22,7 @@ namespace SC {
     for(const p of players){
       const r=p.rhythm
       if(r!==undefined&&(!r||!rhythms.includes(r.kind)||!int(r.period,1,64)||!int(r.amount,1,r.period)))return false
+      if(r?.kind==="Polynomial"&&!polynomial(r.period,r.coefficients??[0,1]))return false
       if(p.source!==undefined&&(!ids.has(p.source)||!relations.includes(p.relation!)||typeof p.delayed!=="boolean"))return false
       const seen=new Set<Player>()
       let q:Player|undefined=p
@@ -46,10 +47,13 @@ namespace SC {
   export function onsets(p:Player,window:number,rng:()=>number){
     const r=p.rhythm
     if(!r||r.kind==="Pattern")return [...p.pattern].sort((a,b)=>a-b)
+    const hits=r.kind==="Polynomial"?new Set(polynomial(r.period,r.coefficients??[0,1])!.slice(0,r.amount)):undefined
     const steps:number[]=[]
     for(let i=0;i<16;i++){
       const x=(window*16+i)%r.period
-      if(r.kind==="Free"){
+      if(hits){
+        if(hits.has(x))steps.push(i)
+      }else if(r.kind==="Free"){
         if(rng()<r.amount/r.period)steps.push(i+rng()*.97)
       }else if(r.kind==="Sparse"){
         if(rng()<r.amount/r.period)steps.push(i)
@@ -76,7 +80,7 @@ namespace SC {
       const rng=random(seed ^ Math.imul(id,0x9e3779b9))
       const emit=(beat:number,length:number,pitch:number)=>{
         track.push({beat,length,pitch})
-        out.push({beat,length,pitch,patch:p.patch,group:i,pan:[-.34,.36,.04,-.12][i]+(j%2?.13:-.13),
+        out.push({...(legacy?{}:{channel:p.channel??(i*4+j+1)}),beat,length,pitch,patch:p.patch,group:i,pan:[-.34,.36,.04,-.12][i]+(j%2?.13:-.13),
           gain:g.level/100*(.72+.28*rng())*(beat%1?.78:1)*(p.role==="Chords"?.54:1)})
       }
       if(p.source!==undefined){

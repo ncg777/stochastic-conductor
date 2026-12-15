@@ -35,14 +35,17 @@ namespace SC {
     input("targets").onchange=()=>{if(input("targets").value)apply(pitchesOf(+input("targets").value))}
   }
   export function matrix(s:Score){
+    const count=wordCount(balanced(s.pcs.length))
     const actions=["All","Divide","Rotate","Reflect"]
     $("matrix").innerHTML=`<fieldset><legend>Pitch allocation</legend>
       <div class="actions">${actions.map(a=>'<button class="plain" id="row'+a+'">'+a+'</button>').join("")}</div>
+      ${s.pcs.length>=4?'<div class="config"><label>Balanced rank <input id="partitionRank" type="number" min="0" max="'+(count-1)+'" value="0"></label> of '+count+' allocations (from 0)<button id="partition" class="plain">Distribute</button></div>':""}
       <div class="scroll"><table><thead><tr><th>Ensemble</th><th>Parent</th>${s.pcs.map(x=>"<th>"+notes[x]+"</th>").join("")}</tr></thead>
       <tbody>${s.groups.map((g,i)=>`<tr><td>${safe(g.name)}</td><td>
       <select id="parent${i}" aria-label="Parent of ${safe(g.name)}">${option(-1,"Orchestra")}${s.groups.map((h,j)=>i===j?"":option(j,h.name,g.parent===j)).join("")}</select></td>
       ${s.pcs.map(x=>`<td><input aria-label="${safe(g.name)} ${notes[x]}" id="cell${i}-${x}" type="checkbox" ${(g.bits??4095)&(1<<x)?"checked":""} style="opacity:${allocation(s,i)&(1<<x)?1:.45}"></td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <small>Dimmed pitches are inactive. Each row needs a pitch and every column needs an assignment.</small></fieldset>`
+    if($("partition"))$("partition").onclick=()=>{const rank=+input("partitionRank").value;if(int(rank,0,count-1)){partition(s,rank);matrix(s);input("partitionRank").value=String(rank)}else input("partitionRank").reportValidity()}
     actions.forEach(a=>$("row"+a).onclick=()=>{redistribute(s,a);matrix(s)})
     s.groups.forEach((g,i)=>{
       input("parent"+i).onchange=()=>{g.parent=+input("parent"+i).value;matrix(s)}
@@ -55,13 +58,22 @@ namespace SC {
     <label>Rhythm <select id="${key}r">${rhythms.map(x=>option(x,x,x===r.kind)).join("")}</select></label>
     <label>Cycle <input id="${key}p" type="number" min="1" max="64" value="${r.period}"></label>
     <label>Amount <input id="${key}a" type="number" min="1" max="64" value="${r.amount}"></label>
+    <label id="${key}poly" ${r.kind==="Polynomial"?"":"hidden"}>Coefficients <input type="text" id="${key}c" value="${r.kind==="Polynomial"?(r.coefficients??[0,1]).join(" "):"0 1 2"}"></label>
+    <output id="${key}check"></output>
     <label>Follow <select id="${key}s">${option(0,"Independent")}${musicians(s).map(q=>option(q.id!,q.name,q.id===p.source)).join("")}</select></label>
     <select aria-label="Relationship type" id="${key}t">${relations.map(x=>option(x,x,x===p.relation)).join("")}</select>
     <label><input type="checkbox" id="${key}d" ${p.delayed?"checked":""}> Previous bar</label>
-    </div><p>Cycle counts sixteenths. Amount sets pulses, expected hits or Walsh row + 1. Following a musician replaces this rhythm.</p></details>`
+    </div><p>Cycle counts sixteenths. Amount sets pulses, expected hits or Walsh row + 1. Polynomial takes the first Amount images modulo Cycle. Following a musician replaces this rhythm.</p></details>`
     $(key).oninput=()=>{
       const get=(x:string)=>input(key+x)
       p.rhythm={kind:get("r").value as Rhythm["kind"],period:+get("p").value,amount:+get("a").value}
+      $(key+"poly").hidden=p.rhythm.kind!=="Polynomial"
+      $(key+"check").textContent=""
+      if(p.rhythm.kind==="Polynomial"){
+        p.rhythm.coefficients=coefficients(get("c").value)
+        const order=polynomial(p.rhythm.period,p.rhythm.coefficients)
+        $(key+"check").textContent=order?order.slice(0,p.rhythm.amount).join(" "):"Invalid permutation"
+      }
       p.source=+get("s").value||undefined
       p.relation=get("t").value as Relation
       p.delayed=get("d").checked

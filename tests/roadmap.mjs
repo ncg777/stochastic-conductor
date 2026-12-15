@@ -175,3 +175,96 @@ test("learning is opt-in, ignores cancelled and automatic choices and can be era
   c.configureLearning(SC.neutral())
   assert.equal(c.snapshot.preferences.counts.join(),"0,0,0,0")
 })
+test("polynomial maps are bijective over every supported cycle, including composite moduli",()=>{
+  const rng=SC.random(987)
+  for(let n=1;n<=64;n++){
+    const a=SC.randomPolynomial(n,rng)
+    const p=SC.polynomial(n,a)
+    assert.equal(new Set(p).size,n)
+    p.forEach((y,x)=>assert.equal(y,Number(a.reduceRight((s,c)=>s*BigInt(x)+BigInt(c),0n)%BigInt(n))))
+  }
+  assert.equal(SC.polynomial(16,[0,0,1]),undefined)
+  assert.equal(SC.polynomial(16,[0,1,2]).join(),"0,3,10,5,4,7,14,9,8,11,2,13,12,15,6,1")
+  assert.equal(SC.polynomial(5,[-1,-1]).join(),"4,3,2,1,0")
+  const s=SC.initial(),p=SC.musicians(s)[0]
+  p.rhythm={kind:"Polynomial",period:7,amount:3,coefficients:[0,0,0,0,0,1]}
+  assert.ok(SC.valid(s))
+  assert.equal(SC.onsets(p,0,rng).join(),"0,1,4,7,8,11,14,15")
+  assert.equal(SC.onsets(p,1,rng).join(),"2,5,6,9,12,13")
+  p.rhythm.coefficients=[0,0,1]
+  assert.equal(SC.valid(s),false)
+})
+
+test("all balanced hexachord allocations and extreme Lehmer ranks round-trip",()=>{
+  const counts=SC.balanced(6),s=SC.initial()
+  assert.equal(SC.wordCount(counts),180)
+  const seen=new Set()
+  for(let i=0;i<180;i++){
+    SC.partition(s,i)
+    assert.ok(SC.valid(s))
+    seen.add(s.groups.map(g=>g.bits).join())
+    assert.equal(SC.wordRank(SC.wordAt(counts,i),counts),i)
+  }
+  assert.equal(seen.size,180)
+  const symbols=Array(16).fill(1)
+  for(const n of [0,897196,SC.factorial(16)-1])
+    assert.equal(SC.wordRank(SC.wordAt(symbols,n),symbols),n)
+  assert.throws(()=>SC.wordAt(counts,180))
+})
+
+test("looping form, per-section rules, Hold, manual priority and replay",()=>{
+  const f=SC.emptyForm()
+  f.enabled=true
+  f.scenes=[{name:"A",bars:2,forte:"6-20",bpm:50,density:50},{name:"B",bars:1,forte:"7-35.11",bpm:90,density:100}]
+  f.rules[0]={kind:"Polynomial",every:2,chance:100}
+  const c=new SC.Conductor()
+  c.setForm(f)
+  const play=()=>c.advance(false,1,72,mix)
+  const b=play()
+  assert.equal(b.bpm,50)
+  assert.equal(b.score.groups[0].activity,40)
+  assert.equal(c.snapshot.score.groups[0].activity,80)
+  c.toggleHold()
+  assert.equal(json(play().score),json(b.score))
+  assert.equal(c.snapshot.position,1)
+  c.toggleHold()
+  assert.equal(json(play().score),json(b.score))
+  const next=play()
+  assert.equal(SC.fullName(next.score.pcs),"7-35.11")
+  assert.equal(next.bpm,90)
+  assert.equal(json(SC.plan(next)),json(SC.plan(JSON.parse(json(next)))))
+  const move=c.snapshot.result.choices[1]
+  c.choose(move,true)
+  assert.equal(play().move,move.title)
+  assert.equal(SC.fullName(play().score.pcs),"6-20.00")
+  f.scenes[0].forte="invalid"
+  assert.throws(()=>c.setForm(f))
+})
+
+test("standard MIDI tempo, channel, retrigger, silent mix and end of track",()=>{
+  const score=SC.initial(),b={score,bpm:120,seed:777,mix}
+  const e={channel:16,pitch:60,gain:.8,beat:0,length:2,group:0}
+  const notes=SC.midiNotes(b,[e,e,{...e,beat:1},{...e,channel:0},{...e,beat:3}])
+  assert.equal(notes.map(x=>x.end).join(),"1,3,4")
+  assert.equal(notes[0].ch,15)
+  assert.equal(SC.midiNotes({...b,mix:[0,0,0,0]}).length,0)
+  const data=Buffer.from(SC.midiFile([b,{...b,bpm:60}]))
+  assert.equal(data.toString("ascii",0,4),"MThd")
+  assert.equal(data.readUInt16BE(12),480)
+  assert.equal(data.readUInt32BE(18),data.length-22)
+  assert.ok(data.includes(Buffer.from([255,81,3,7,161,32])))
+  assert.ok(data.includes(Buffer.from([255,81,3,15,66,64])))
+  assert.equal(data.subarray(-3).toString("hex"),"ff2f00")
+})
+
+test("pairwise preference learning is bounded, inspectable and resettable",()=>{
+  const c=new SC.Conductor()
+  c.resample("Continuity")
+  c.configureLearning({...SC.neutral(),enabled:true})
+  c.choose(c.snapshot.result.choices[0],false)
+  assert.ok(c.snapshot.preferences.weights.some(x=>x!==0))
+  assert.ok(c.snapshot.result.pool.some(m=>m.terms.learned!==0))
+  assert.ok(!SC.preferencesOK({...c.snapshot.preferences,weights:[Infinity]}))
+  c.configureLearning(SC.neutral())
+  assert.equal(c.snapshot.preferences.weights,undefined)
+})

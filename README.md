@@ -2,6 +2,16 @@
 
 Open [index.html](index.html) in a recent desktop browser. The built instrument works offline. Press Space to start and click the large Forte number to edit the orchestra.
 
+## New performance tools
+
+See [MILESTONES.md](MILESTONES.md) for milestones 6–14, worked examples, controls and remaining acceptance targets.
+
+- **Form** schedules scenes and independent section rules. Try **Load 6-20 excursion**, apply and press Space.
+- **Tree** shows two generations of alternatives. Audition or commit a path and bookmark favorite scores.
+- **Configure → Permutations** maps rhythms, pitch classes and allocation rows or columns. Try coefficients `0 1 2` for x + 2x² modulo 16. Per-player Polynomial rhythms support cycles up to 64.
+- **Session** selects MIDI devices, learns command notes and exports MIDI. Output and clock are opt-in. **Panic** stops playback and clears queued MIDI.
+- **Novelty** favors unfamiliar moves. **Continuity** can learn your feature preferences locally. The Prism and Orbit patches add additive and FM synthesis.
+
 ## Choose a harmony
 
 Enter `7-35.11` for C major and press Enter, or choose an entry in the catalogue and set its rotation. The catalogue uses **ultra-mega-enumerator PCS12** conventions, including distinct A/B forms and lowercase z. Input is case-insensitive. A bare identifier selects rotation .00. Symmetric sets display their lowest equivalent rotation. The pitch buttons, interval vector and related sets all use the concrete realization.
@@ -16,7 +26,7 @@ Each section can inherit pitches from another. Dimmed cells are excluded by the 
 - **H** holds the current music and cancels pending moves. **A** toggles Auto, **R** resamples and **B** steps back. Click section names for player switches. M and S buttons mute and solo.
 - **Lab** explains candidate costs and rejections. Set constraints, simulate draws or save a personality JSON independently of the orchestra. Continuity can learn from your choices if enabled. **Forget choices** clears the counts and disables learning.
 - **Lab → Forks & lookahead** reopens a saved score or compares two paths of up to eight bars. Audition A and B, then conduct one. A new manual move, Hold or Resample cancels the remaining path.
-- Record with the red button. **Session** saves and loads JSON, replays bar snapshots, exports stereo WAV and connects optional MIDI inputs. MIDI notes 60–63 choose moves, 64 toggles Hold and 65 resamples.
+- Record with the red button. **Session** saves and loads JSON, replays bar snapshots, exports stereo WAV and connects optional MIDI inputs. By default MIDI notes 60–63 choose moves, 64 toggles Hold and 65 resamples.
 - WAV export uses the current volume and adds four seconds of effects tail. The offline render budget is five minutes and 24,000 events. Master gestures and mid-bar mix changes are outside the symbolic recording.
 
 ## Development

@@ -74,7 +74,7 @@ namespace SC {
       const c=this.ctx, env=c.createGain(), pan=c.createStereoPanner()
       const freq=440*2**((e.pitch-69)/12)
       const [attack,release,level]={
-        Velvet:[.24,.7,.09],Reed:[.11,.42,.082],Glass:[.006,1.3,.065],Mallet:[.005,.39,.092],
+        Prism:[.06,1.1,.066],Orbit:[.14,.72,.075],Velvet:[.24,.7,.09],Reed:[.11,.42,.082],Glass:[.006,1.3,.065],Mallet:[.005,.39,.092],
         Sub:[.003,.19,.23],Dust:[.003,.065,.052],Air:[.075,.39,.095],Pluck:[.004,.52,.11]
       }[e.patch]
       const short=["Dust","Sub","Glass","Mallet","Pluck"].includes(e.patch)
@@ -100,6 +100,20 @@ namespace SC {
         start(o)
       }
       switch(e.patch){
+        case "Prism":
+          for(const [i,k] of [1,2,3,5,8,13].entries())if(freq*k<c.sampleRate*.46)tone(k,1/(i+1))
+          break
+        case "Orbit":{
+          const carrier=c.createOscillator(),modulator=c.createOscillator(),depth=c.createGain()
+          carrier.frequency.value=freq
+          modulator.frequency.value=freq*2.003
+          depth.gain.setValueAtTime(freq*2,t)
+          depth.gain.exponentialRampToValueAtTime(freq*.045,t+seconds)
+          modulator.connect(depth).connect(carrier.frequency)
+          carrier.connect(env)
+          start(modulator);start(carrier)
+          break
+        }
         case "Velvet": tone(.998,.68,"triangle"); tone(1.002,.61); tone(2,.14); break
         case "Reed": tone(1,1,"triangle"); tone(3,.13); break
         case "Glass": tone(); tone(2.006,.32); tone(4.11,.09); break
@@ -126,7 +140,7 @@ namespace SC {
     timer=0
     events:Event[]=[]
     index=0
-    constructor(public synth:Renderer,private getBar:()=>Bar|undefined,private done:()=>void,private clock:Clock=synth.ctx){}
+    constructor(public synth:Renderer,private getBar:()=>Bar|undefined,private done:()=>void,private clock:Clock=synth.ctx,private midi?:MidiRouter){}
     late=0
     peak=0
     private generation=0
@@ -142,6 +156,7 @@ namespace SC {
       this.generation++
       clearInterval(this.timer)
       this.timer=0
+      this.midi?.panic()
       this.synth.reset()
     }
     tick(){
@@ -163,6 +178,7 @@ namespace SC {
         this.period=240/bar.bpm
         this.next=this.start+this.period
         this.events=plan(bar)
+        this.midi?.begin(bar,this.events,this.start,this.clock)
         this.index=0
         this.synth.mix(bar.mix,this.start)
       }
@@ -172,7 +188,10 @@ namespace SC {
       while(this.index<this.events.length){
         const e=this.events[this.index], t=this.start+e.beat*this.period/4
         if(t>horizon) break
-        if(t>=now) this.synth.play(e,t,e.length*this.period/4)
+        if(t>=now){
+          this.midi?.play(e,t,this.clock)
+          this.synth.play(e,t,e.length*this.period/4)
+        }
         else this.late++
         this.peak=Math.max(this.peak,this.synth.voices)
         this.index++
