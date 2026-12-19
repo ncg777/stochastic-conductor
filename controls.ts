@@ -35,17 +35,39 @@ namespace SC {
     input("targets").onchange=()=>{if(input("targets").value)apply(pitchesOf(+input("targets").value))}
   }
   export function matrix(s:Score){
-    const count=wordCount(balanced(s.pcs.length))
+    const sizes=s.groups.map((_,i)=>s.pcs.filter(x=>allocation(s,i)&(1<<x)).length)
+    const counts=sizes.every(Boolean)&&sizes.reduce((a,b)=>a+b,0)===s.pcs.length?sizes:balanced(s.pcs.length)
     const actions=["All","Divide","Rotate","Reflect"]
     $("matrix").innerHTML=`<fieldset><legend>Pitch allocation</legend>
       <div class="actions">${actions.map(a=>'<button class="plain" id="row'+a+'">'+a+'</button>').join("")}</div>
-      ${s.pcs.length>=4?'<div class="config"><label>Balanced rank <input id="partitionRank" type="number" min="0" max="'+(count-1)+'" value="0"></label> of '+count+' allocations (from 0)<button id="partition" class="plain">Distribute</button></div>':""}
+      ${s.pcs.length>=4?'<div class="config"><label>Row sizes <input id="rowSizes" type="text" value="'+counts.join(" ")+'" ></label><label>Rank <input id="partitionRank" required type="number" min="0" value="0"></label><output id="rankRange"></output><button id="partition" class="plain">Distribute</button></div>':""}
       <div class="scroll"><table><thead><tr><th>Ensemble</th><th>Parent</th>${s.pcs.map(x=>"<th>"+notes[x]+"</th>").join("")}</tr></thead>
       <tbody>${s.groups.map((g,i)=>`<tr><td>${safe(g.name)}</td><td>
       <select id="parent${i}" aria-label="Parent of ${safe(g.name)}">${option(-1,"Orchestra")}${s.groups.map((h,j)=>i===j?"":option(j,h.name,g.parent===j)).join("")}</select></td>
       ${s.pcs.map(x=>`<td><input aria-label="${safe(g.name)} ${notes[x]}" id="cell${i}-${x}" type="checkbox" ${(g.bits??4095)&(1<<x)?"checked":""} style="opacity:${allocation(s,i)&(1<<x)?1:.45}"></td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <small>Dimmed pitches are inactive. Each row needs a pitch and every column needs an assignment.</small></fieldset>`
-    if($("partition"))$("partition").onclick=()=>{const rank=+input("partitionRank").value;if(int(rank,0,count-1)){partition(s,rank);matrix(s);input("partitionRank").value=String(rank)}else input("partitionRank").reportValidity()}
+    if($("partition")){
+      const rank=input("partitionRank"),rows=input("rowSizes")
+      function check(){
+        const sizes=coefficients(rows.value)
+        const ok=sizes.length===4&&sizes.every(x=>int(x,1,12))&&sizes.reduce((a,b)=>a+b,0)===s.pcs.length
+        rank.max=String(ok?wordCount(sizes)-1:0)
+        const nested=s.groups.some(g=>(g.parent??-1)>=0)
+        $("rankRange").textContent=nested?"Set all parents to Orchestra for disjoint rows.":ok?"Ranks 0 to "+rank.max:
+          "Enter four positive sizes totaling "+s.pcs.length+"."
+        input("partition").disabled=nested||!ok||!rank.validity.valid
+        return sizes
+      }
+      rows.oninput=rank.oninput=check
+      $("partition").onclick=()=>{
+        const sizes=check()
+        if(input("partition").disabled)return
+        partition(s,rank.valueAsNumber,sizes)
+        matrix(s)
+        input("partitionRank").value=rank.value
+      }
+      check()
+    }
     actions.forEach(a=>$("row"+a).onclick=()=>{redistribute(s,a);matrix(s)})
     s.groups.forEach((g,i)=>{
       input("parent"+i).onchange=()=>{g.parent=+input("parent"+i).value;matrix(s)}

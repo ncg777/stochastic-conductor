@@ -1,6 +1,6 @@
 namespace SC {
   export interface Move {revision?:number; features?:Features; terms?:Record<string,number>; title:string; detail:string; score:Score; cost:number; weight:number; family:number}
-  export type Model="Novelty"|"Uniform"|"Boltzmann"|"Continuity"
+  export type Model="Sentiment"|"Novelty"|"Uniform"|"Boltzmann"|"Continuity"
   type Emit=(title:string,detail:string,cost:number,edit:(s:Score)=>void)=>void
   export type Operator=(s:Score,r:()=>number,emit:Emit,past:Score[])=>void
   const pick=<T>(a:T[],r:()=>number)=>a[Math.floor(r()*a.length)]
@@ -66,10 +66,27 @@ namespace SC {
   export const operators:Operator[]=[harmony,rhythm,texture,register]
 
   export const defaults={limit:100,common:0,novelty:0,diversity:40,budget:40}
-  export type Settings=typeof defaults
-  export const bounds:Record<keyof Settings,number[]>={limit:[0,100],common:[0,12],novelty:[0,16],diversity:[0,100],budget:[1,128]}
+  export interface SentimentPreset {name:string;scores:number[]}
+  export type Settings=typeof defaults & {target?:number;preset?:SentimentPreset}
+  export function sentiment(pcs:number[],settings:Settings=defaults){
+    return (settings.preset?.scores??fifth)[mask(pcs)]
+  }
+  function validPreset(p:SentimentPreset){
+    return !!p&&typeof p.name==="string"&&p.name.trim().length>0&&p.name.length<=128&&
+      Array.isArray(p.scores)&&p.scores.length===4096&&p.scores.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)
+  }
+  export function importSentiment(data:any):SentimentPreset{
+    const p=data?.preset??data, table=p?.snapshot?.predictedSentimentScores
+    if(data?.schemaVersion!==1||p?.schemaVersion!==1||!table||Object.keys(table).length!==4096)
+      throw Error("Expected a trained KComplexExplorer v1 preset with 4096 predictions.")
+    const preset={name:p.name,scores:Array.from({length:4096},(_,i)=>table[fullName(pitchesOf(i))])}
+    if(!validPreset(preset))throw Error("Check preset name, Forte rotations and score range.")
+    return preset
+  }
+  export const bounds:Record<keyof typeof defaults,number[]>={limit:[0,100],common:[0,12],novelty:[0,16],diversity:[0,100],budget:[1,128]}
   export function settingsOK(x:Settings){
-    return !!x&&Object.entries(bounds).every(([k,[a,b]])=>int(x[k as keyof Settings],a,b))
+    return !!x&&(x.target===undefined||int(x.target,-100,100))&&
+      (x.preset===undefined||validPreset(x.preset))&&Object.entries(bounds).every(([k,[a,b]])=>int(x[k as keyof typeof defaults],a,b))
   }
   export function features(a:Score,b:Score,past:Score[]){
     const common=a.pcs.filter(x=>b.pcs.includes(x)).length
@@ -89,8 +106,11 @@ namespace SC {
       repetition:past.slice(-16).filter(s=>mask(s.pcs)===mask(b.pcs)).length}
   }
   export type Features=ReturnType<typeof features>
-  export interface Scorer {id:string;version:number;controls:string[];terms:(f:Features,cost:number)=>Record<string,number>}
+  export interface Scorer {id:string;version:number;controls:string[];terms:(f:Features,cost:number,pcs:number[],settings:Settings)=>Record<string,number>}
   export const models:Record<Model,Scorer>={
+    Sentiment:{id:"sentiment",version:1,controls:["explore","target"],terms:(_,cost,pcs,settings)=>({
+      sentimentGap:Math.abs(sentiment(pcs,settings)-(settings.target??100)/100),operator:.15*cost
+    })},
     Novelty:{id:"novelty",version:1,controls:["explore"],terms:f=>({
       memory:f.repetition*.16,proximity:1/(1+f.distance),rhythm:.5/(1+f.onset),register:.25/(1+f.register)
     })},
@@ -125,7 +145,7 @@ namespace SC {
   export const neutral=():Preferences=>({enabled:false,counts:[0,0,0,0]})
   export const preferencesOK=(p:Preferences)=>!!p&&typeof p.enabled==="boolean"&&Array.isArray(p.counts)&&p.counts.length===4&&p.counts.every(x=>int(x,0,9999))&&
     (p.weights===undefined||Array.isArray(p.weights)&&p.weights.length===traits.length&&p.weights.every(x=>Number.isFinite(x)&&Math.abs(x)<=2))
-  export function propose(score:Score,seed:number,past:Score[],model:Model,explore:number,settings=defaults,revision=0,preferences=neutral()){
+  export function propose(score:Score,seed:number,past:Score[],model:Model,explore:number,settings:Settings=defaults,revision=0,preferences=neutral()){
     const rng=random(seed), seen=new Set([JSON.stringify(score)])
     const pool:Move[]=[], choices:Move[]=[], rejected:Record<string,number>={}
     const reject=(why:string)=>{rejected[why]=(rejected[why]??0)+1}
@@ -142,7 +162,7 @@ namespace SC {
       if(f.common<settings.common)return reject("Common-tone minimum")
       if(cost*100>settings.limit)return reject("Change limit")
       if(settings.novelty&&past.slice(-settings.novelty).some(s=>JSON.stringify(s)===id))return reject("Recent score")
-      const terms=models[model].terms(f,cost)
+      const terms=models[model].terms(f,cost,next.pcs,settings)
       if(preferences.enabled&&model==="Continuity"){
         if(preferences.weights)terms.learned=-.1*dot(preferences.weights,normalized(f))
         const counts=preferences.counts
@@ -155,7 +175,8 @@ namespace SC {
     for(let i=0;i<4;i++){
       const rest=pool.filter(x=>!choices.includes(x))
       const family=rest.filter(x=>x.family===i)
-      const candidates=family.length?family:rest
+      // Keep a harmonic choice available even when many gestures keep the current field.
+      const candidates=model==="Sentiment"&&i>0?rest:family.length?family:rest
       if(candidates.length)choices.push(sample(candidates,rng,m=>m.weight/(1+settings.diversity/25*
         choices.filter(x=>mask(x.score.pcs)===mask(m.score.pcs)).length)))
     }

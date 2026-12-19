@@ -9,7 +9,7 @@ namespace SC {
   const value=(id:string)=>Number(input(id).value)
   const auto=()=>$("auto").getAttribute("aria-checked")==="true"
   const rate=()=>value("rate")
-  let settings={...defaults}
+  let settings:Settings={...defaults}
   let engine=new Conductor()
   let {score,past,pending,seed,round,bar,age,move,hold,result}=engine.snapshot
   function sync(){
@@ -43,7 +43,7 @@ namespace SC {
     const s=replaying&&current?current.score:score
     const {form,position}=engine.snapshot
     const active=sceneAt(form,Math.max(0,position-1))
-    label("sceneInfo",replaying?"Replay":active?active.scene.name+" · "+(active.offset+1)+"/"+active.scene.bars+" · "+(active.scene.bpm||tempoValue())+" BPM":form.enabled?"Section rules on":"")
+    label("sceneInfo",replaying?"Replay":active?active.scene.name+" · "+(active.offset+1)+"/"+active.scene.bars+" · "+sceneValues(active.scene,active.offset,tempoValue()).bpm+" BPM":form.enabled?"Section rules on":"")
     const [,title]=harmonic(s.pcs)
     label("forte",fullName(s.pcs))
     label("set",title)
@@ -64,7 +64,7 @@ namespace SC {
   }
   function cards(){
     html("cards",!result.choices.length?"<p>No qualifying moves. Open Lab to adjust constraints.</p>":result.choices.map((m,i)=>`<div style="background:var(--c${i})" class="card ${pending===m?"chosen":""}">
-      <button id="choice${i}" class="choice" ${replaying?"disabled":""}><kbd>${pending===m?icon("check",16):i+1}</kbd>${art(i)}<strong>${m.title}</strong><span class="detail">${esc(m.detail)}</span></button>
+      <button id="choice${i}" class="choice" ${replaying?"disabled":""}><kbd>${pending===m?icon("check",16):i+1}</kbd>${art(m.family)}<strong>${m.title}</strong><span class="detail">${model()==="Sentiment"?fullName(m.score.pcs)+" / "+sentiment(m.score.pcs,settings).toFixed(2)+" &middot; ":""}${esc(m.detail)}</span></button>
       <button class="listen" id="listen${i}" title="Preview one bar" aria-label="Preview ${m.title}">${icon("listen")}</button></div>`).join(""))
     result.choices.forEach((m,i)=>{
       click("choice"+i,()=>choose(m))
@@ -104,9 +104,9 @@ namespace SC {
       groups()
     }else{
       current=engine.advance(auto(),rate(),tempoValue(),mix(),editing)
-      const old=score
+      const old=result
       sync()
-      if(old!==score){cards();groups()}
+      if(old!==result){cards();groups()}
       if(recording){
         tape.push(current)
         if(tape.length>=8192){recording=false;notify("Recording complete · 8192 bars")}
@@ -225,7 +225,7 @@ namespace SC {
         label("error","")
         changeField(draft,pcs.sort((a,b)=>a-b))
         notes.forEach((_,i)=>$("pc"+i).setAttribute("aria-pressed",String(pcs.includes(i))))
-        label("collection",fullName(pcs)+" · "+harmonic(pcs)[1])
+        label("collection",fullName(pcs)+" · "+harmonic(pcs)[1]+" / Sentiment "+sentiment(pcs,settings).toFixed(3))
         picker(draft,pitches)
         matrix(draft);updateOrder()
       }
@@ -289,7 +289,7 @@ namespace SC {
     cancelSearch()
     const revision=engine.snapshot.revision
     const q:Search={score,past:past.slice(-16),model:model(),explore:value("explore"),seed:(seed+round*7919)>>>0,
-      revision,settings,preferences:engine.snapshot.preferences,method:input("method").value as Search["method"],depth:value("depth")}
+      revision,settings:engine.effectiveSettings,preferences:engine.snapshot.preferences,method:input("method").value as Search["method"],depth:value("depth")}
     const fail=()=>{cancelSearch();label("paths","Search unavailable or timed out. Live choices remain available.")}
     label("paths","Comparing two paths…")
     try{
@@ -325,11 +325,18 @@ namespace SC {
     cancelSearch()
     const total=result.choices.reduce((a,m)=>a+m.weight,0)
     const fields={limit:"Maximum change %",common:"Minimum common tones",novelty:"Avoid last N scores",diversity:"Diversity %",budget:"Evaluation budget"}
-    const keys=Object.keys(fields) as (keyof Settings)[]
+    const keys=Object.keys(fields) as (keyof typeof fields)[]
     const forks=engine.snapshot.forks.slice().reverse()
     const displayed=result,preferences=engine.snapshot.preferences
     modal("Branching lab",`<p>${model()} · Seed ${seed} · Round ${round} · ${result.pool.length} valid proposals</p>
       <fieldset><legend>Personality</legend><div class="config">
+      <label>Sentiment target <input id="targetMood" type="number" min="-100" max="100" required value="${settings.target??100}"></label>
+      <button class="plain" id="loadMood">Import KComplexExplorer preset</button>
+      <input type="file" accept=".json" id="moodFile" hidden>
+      <button class="plain" id="useFifth">Use fifth</button></div>
+      <p id="moodInfo">${esc(settings.preset?.name??"fifth")} &middot; ${fullName(score.pcs)} scores ${sentiment(score.pcs,settings).toFixed(3)}.
+      ${model()==="Sentiment"?"Current target "+(engine.effectiveSettings.target??100)+".":"Choose Sentiment in Perform to use these scores."}
+      Targets run from -100 through neutral 0 to +100. Scene targets override this setting.</p><div class="config">
       ${keys.map(k=>`<label>${fields[k]} <input type="number" id="opt${k}" min="${bounds[k][0]}" max="${bounds[k][1]}" value="${settings[k]}"></label>`).join("")}</div>
       <div class="actions"><button class="primary" id="update">Apply &amp; resample</button><button class="plain" id="resetOptions">Defaults</button>
       <button class="plain" id="preset">Save personality</button><button class="plain" id="restore">Load</button><input type="file" id="presetFile" accept=".json" hidden></div>
@@ -350,9 +357,10 @@ namespace SC {
       <p>Auto samples the displayed finalists. ${model()==="Uniform"?"Equal weights.":"Weight = exp(−cost / "+(.07+value("explore")*.0093).toFixed(3)+")."} Expand a proposal for features and cost contributions.</p>
       <div class="scroll"><table><thead><tr><th>Proposal</th><th>Change</th><th>Cost</th><th>Auto</th></tr></thead><tbody>
       ${[...result.choices,...result.pool.filter(m=>!result.choices.includes(m))].map(m=>`<tr><td><details><summary>${m.title}</summary>
-      ${Object.entries(m.features!).map(([k,v])=>k+" "+v).join(", ")}<br>Cost · ${Object.entries(m.terms!).map(([k,v])=>k+" "+v.toFixed(3)).join(" + ")}</details></td>
+      ${fullName(m.score.pcs)} sentiment ${sentiment(m.score.pcs,settings).toFixed(4)}<br>${Object.entries(m.features!).map(([k,v])=>k+" "+v).join(", ")}<br>Cost · ${Object.entries(m.terms!).map(([k,v])=>k+" "+v.toFixed(3)).join(" + ")}</details></td>
       <td>${esc(m.detail)}</td><td>${m.cost.toFixed(2)}</td><td>${result.choices.includes(m)?(100*m.weight/total).toFixed(1)+"%":"–"}</td></tr>`).join("")}</tbody></table></div>`)
-    const read=()=>Object.fromEntries(keys.map(k=>[k,value("opt"+k)])) as Settings
+    const read=()=>({...Object.fromEntries(keys.map(k=>[k,value("opt"+k)])),
+      target:input("targetMood").valueAsNumber,preset:settings.preset}) as Settings
     const update=(x:Settings)=>{
       if(!settingsOK(x))return label("problem","Check parameter ranges.")
       settings=x;resample();lab()
@@ -363,6 +371,20 @@ namespace SC {
     input("learn").onchange=()=>preferencesChanged({...preferences,enabled:input("learn").checked})
     click("forget",()=>preferencesChanged(neutral()))
     click("update",()=>update(read()))
+    click("useFifth",()=>update({...read(),preset:undefined}))
+    click("loadMood",()=>input("moodFile").click())
+    input("moodFile").onchange=async e=>{
+      const picker=e.target as HTMLInputElement,file=picker.files?.[0]
+      if(!file)return
+      picker.value=""
+      try{
+        if(file.size>16*1024*1024)throw Error()
+        const preset=importSentiment(JSON.parse(await file.text()))
+        if(picker.isConnected&&dialog.open)update({...read(),preset})
+      }catch{
+        if(picker.isConnected)label("problem","Choose a trained KComplexExplorer v1 preset under 16 MB with all 4096 scores.")
+      }
+    }
     click("resetOptions",()=>update({...defaults}))
     click("preset",()=>{
       if(!settingsOK(read()))return label("problem","Check parameter ranges.")
@@ -413,6 +435,10 @@ namespace SC {
         x.forte=input("target"+i).value.trim()
         x.bpm=value("tempo"+i)
         x.density=value("density"+i)
+        for(const k of ["endBpm","endDensity","target"] as const){
+          const field=input("scene"+k+i)
+          x[k]=field.value===""&&!field.validity.badInput?undefined:field.valueAsNumber
+        }
       })
       f.rules.forEach((x,i)=>{
         x.kind=input("motion"+i).value as SectionRule["kind"]
@@ -429,13 +455,16 @@ namespace SC {
       modal("Musical form",`<div class="config"><label><input type="checkbox" id="enableForm" ${f.enabled?"checked":""}> Enable form</label>
         <label><input type="checkbox" id="loopForm" ${f.loop?"checked":""}> Loop</label><b id="formLength"></b></div>
         <div id="timeline"></div>
-        <p>Each scene sets a starting harmony. Leave Forte blank to continue the previous field. BPM 0 follows the transport. Auto may branch within a scene. Hold freezes the form.</p>
+        <p>Leave Forte blank to continue the field. BPM 0 follows the transport. End values ramp by bar from first to last. Blank ends stay constant. Mood sets the Sentiment target (-100 to 100) for Auto within a scene. Blank inherits Lab.</p>
         <div id="scenes">${f.scenes.map((x,i)=>`<div class="config sceneRow" style="border-left-color:var(--c${i%4})">
           <label>Name <input type="text" id="scene${i}" maxlength="24" value="${esc(x.name)}"></label>
           <label>Bars <input type="number" id="length${i}" min="1" max="1024" value="${x.bars}"></label>
           <label>Forte <input type="text" id="target${i}" value="${esc(x.forte)}"></label>
           <label>BPM <input type="number" min="0" max="140" id="tempo${i}" value="${x.bpm}"></label>
           <label>Density % <input type="number" min="1" max="150" id="density${i}" value="${x.density}"></label>
+          <label>End BPM <input type="number" min="20" max="140" id="sceneendBpm${i}" value="${x.endBpm??""}"></label>
+          <label>End density % <input type="number" min="1" max="150" id="sceneendDensity${i}" value="${x.endDensity??""}"></label>
+          <label>Mood <input type="number" min="-100" max="100" id="scenetarget${i}" value="${x.target??""}"></label>
           <button id="up${i}" ${i?"":"disabled"} aria-label="Move scene up">↑</button>
           <button id="delete${i}" aria-label="Remove scene">×</button></div>`).join("")}</div>
         <div class="actions"><button class="plain" id="addScene" ${f.scenes.length>=32?"disabled":""}>+ Scene</button>
@@ -491,7 +520,7 @@ namespace SC {
     const {forks,cursor,revision,preferences}=engine.snapshot
     const choices=result.choices
     const paths=choices.map(m=>[m])
-    const children=choices.map((m,i)=>propose(m.score,seed+round+i,[...past.slice(-15),score],model(),value("explore"),settings,revision,preferences).choices)
+    const children=choices.map((m,i)=>propose(m.score,seed+round+i,[...past.slice(-15),score],model(),value("explore"),engine.effectiveSettings,revision,preferences).choices)
     const node=(path:Move[])=>{
       const index=paths.push(path)-1,m=path.at(-1)!
       return `<button class="branchNode" id="node${index}"><b>${fullName(m.score.pcs)}</b>${esc(m.title)}</button>`

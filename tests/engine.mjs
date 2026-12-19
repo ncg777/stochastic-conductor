@@ -30,7 +30,7 @@ test("repeatable proposals, no score mutation and normalized relative preference
   assert.equal(json(s),before)
 })
 
-for(const model of ["Uniform","Boltzmann","Continuity","Novelty"])test(model+" · 1800 bars at 120 BPM, one hour of symbolic playback",()=>{
+for(const model of ["Uniform","Boltzmann","Continuity","Novelty","Sentiment"])test(model+" · 1800 bars at 120 BPM, one hour of symbolic playback",()=>{
   let s=initial()
   const past=[],rng=random(718),titles=new Set()
   for(let i=0;i<1800;i++){

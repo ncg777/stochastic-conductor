@@ -5,12 +5,12 @@ These are independently testable increments beyond the original five phases. Eac
 | Milestone | Available in this build | Next acceptance target |
 | --- | --- | --- |
 | 6 · MIDI performance | Input and output selection, hot-plug refresh, note learning for 11 commands, channel per musician, outgoing clock, Panic, SMF export | Measure jitter on physical hardware, follow an external clock, add CC, program and bend lanes |
-| 7 · Combinatorial composition | Ranked multiset partitions, Lehmer and polynomial maps, Z-related branches, row and column permutations | Enumerate unequal user-defined row sizes, K-complex paths and constrained rhythm completions |
+| 7 · Combinatorial composition | Ranked partitions with custom section sizes, Lehmer and polynomial maps, Z-related branches, row and column permutations | Enumerate K-complex paths and constrained rhythm completions |
 | 8 · Section autonomy | Four independent policies with seeded intervals, probabilities and inherited pitch restrictions | Support arbitrary ensemble trees and per-node proposal models |
-| 9 · Long-term form | Up to 32 ordered scenes, explicit harmonic arrivals, density scaling, tempo, optional loop and four-bar preview | Plan a constrained route between arrivals, support continuous curves and nested phrases |
+| 9 · Long-term form | Up to 32 ordered scenes, explicit harmonic arrivals, bar-by-bar tempo and density ramps, scene sentiment targets, optional loop and four-bar preview | Plan a constrained route between arrivals, support nonlinear curves and nested phrases |
 | 10 · Synthesis | Prism additive and Orbit FM patches, using the live and WAV voice definitions | Benchmark polyphony, add editable modulation, granular voices and sends |
 | 11 · Tree navigation | Two interactive generations, path previews, commitment, fork recall and 32 persistent bookmarks | Pan and zoom a larger graph, lock properties and find paths to bookmarked scores |
-| 12 · Model ecosystem | New Novelty scorer alongside Uniform, Boltzmann and Continuity, with explanations, Worker search and reusable personalities | Add a validated declarative scoring language and compare models against saved pools |
+| 12 · Model ecosystem | KComplexExplorer Sentiment, Novelty, Uniform, Boltzmann and Continuity, with explanations, Worker search and reusable personalities | Add a validated declarative scoring language and compare models against saved pools |
 | 13 · Local preference learning | Opt-in pairwise ranking over six features, visible coefficients, reset and session persistence | Evaluate predictions against held-out ratings, track model confidence and optional explicit feedback |
 | 14 · Autonomous performance | Seeded looping scenes, independent section changes, Auto and manual intervention in one session | Validate hours of continuous playback and add long-form capture, recovery and richer environments |
 
@@ -41,7 +41,17 @@ For a seven-step cycle, use `0 0 0 0 0 1` and Amount 3. The images of 0, 1 and 2
 
 Lehmer ranks count from zero through n! − 1. Balanced rank counts lexicographic words assigning sorted pitches to four labeled sections. For 6-20 the multiplicities are (2, 2, 1, 1), so the rank range is 0–179. Parent intersections can invalidate a permutation. Review the matrix before applying.
 
+For unequal rows, set **Row sizes** to four positive counts in matrix order. For example, `3 1 1 1` on 6-20 gives 120 allocations ranked 0 through 119. Every pitch goes to exactly one section, so all four parents must be Orchestra. Manual matrix edits can still overlap.
+
+## KComplexExplorer scoring
+
+The bundled fifth table stores the 4,096 raw predictions from `fifth.kcomplex-preset.json` by pitch mask. Each canonical Forte key includes the rotation and any A/B suffix. Import reads `preset.snapshot.predictedSentimentScores` and requires a complete table of finite numbers in [-1, 1]. Labels, model weights and training history stay outside the instrument. Imported personalities and sessions include the custom name and predictions.
+
+For prediction s and target T, the proposal cost is `abs(s - T/100) + 0.15 * operatorCost`. The first finalist comes from harmony when possible. The others compete across all remaining families using the usual exploration and diversity settings. Auto samples the finalists by weight. Open a proposal in Lab to see the score and cost contributions. Scores reflect the preset's preferences for pitch collections. Changes to rhythm, register or orchestration alone keep the same prediction.
+
 ## Timing and precedence
+
+Mood overrides the Lab target for the duration of a scene. A blank restores the Lab value. Explicit arrivals still take priority. Optional end tempo and density interpolate linearly at bar boundaries, rounded to integers. The first bar uses the starting values and the last reaches the endpoints. A single bar uses only the start. An inherited starting tempo tracks the transport.
 
 Applying a form restarts its own timeline on the next planned bar and clears queued choices. A scene sets the field at entry. If existing row masks cannot cover the destination, all sections receive the full field. BPM 0 inherits the transport. Density multiplies each section's activity and clips to 20–100. A one-shot form stops scheduling arrivals after its final bar. Section rules continue until disabled.
 

@@ -14,6 +14,66 @@ const mix=[1,1,1,1]
 const advance=c=>c.advance(true,1,120,mix)
 const json=JSON.stringify
 
+test("fifth scores match the exported rotations and steer identical proposal pools",()=>{
+  assert.equal(SC.fifth.length,4096)
+  assert.ok(SC.fifth.every(x=>Number.isFinite(x)&&Math.abs(x)<=1))
+  assert.equal(SC.sentiment(SC.parseForte("6-20")),1)
+  assert.equal(SC.sentiment(SC.parseForte("7-35.11")),-0.8619318604469299)
+  const score=SC.initial()
+  SC.changeField(score,SC.parseForte("7-35.11"))
+  const get=target=>SC.propose(score,777,[],"Sentiment",42,{...SC.defaults,target}).pool
+  const low=get(-100),high=get(100)
+  assert.equal(json(low.map(m=>m.score)),json(high.map(m=>m.score)))
+  assert.ok(low.some((m,i)=>m.weight>high[i].weight))
+  assert.ok(low.some((m,i)=>m.weight<high[i].weight))
+  const table=Object.fromEntries([...SC.sets.values()].map(({pcs})=>[SC.fullName(pcs),SC.sentiment(pcs)]))
+  const data={schemaVersion:1,preset:{schemaVersion:1,name:"Test",snapshot:{predictedSentimentScores:table}}}
+  assert.equal(json(SC.importSentiment(data).scores),json(SC.fifth))
+  table["6-20.00"]=1.1
+  assert.throws(()=>SC.importSentiment(data))
+  delete table["6-20.00"]
+  assert.throws(()=>SC.importSentiment(data))
+  assert.ok(!SC.settingsOK({...SC.defaults,target:101}))
+})
+
+test("unequal disjoint row sizes enumerate without mutating on invalid input",()=>{
+  const s=SC.initial(),seen=new Set()
+  for(let i=0;i<120;i++){
+    SC.partition(s,i,[3,1,1,1])
+    assert.ok(SC.valid(s))
+    assert.equal(s.groups.map(g=>SC.pitchesOf(g.bits).length).join(),"3,1,1,1")
+    seen.add(s.groups.map(g=>g.bits).join())
+  }
+  assert.equal(seen.size,120)
+  const before=json(s)
+  assert.throws(()=>SC.partition(s,120,[3,1,1,1]))
+  assert.throws(()=>SC.partition(s,0,[3,1,1,0]))
+  assert.equal(json(s),before)
+})
+
+test("scene targets, tempo and density follow the form, hold and release",()=>{
+  const c=new SC.Conductor()
+  c.resample("Sentiment",42,{...SC.defaults,target:30})
+  const form=SC.emptyForm()
+  form.enabled=true
+  form.loop=false
+  form.scenes.push({name:"Fade",bars:3,forte:"",bpm:0,endBpm:60,density:100,endDensity:50,target:-90})
+  c.setForm(form)
+  const next=()=>c.advance(false,1,120,mix)
+  const a=next(),b=next()
+  assert.equal(c.effectiveSettings.target,-90)
+  c.toggleHold()
+  assert.equal(next().bpm,90)
+  c.toggleHold()
+  const d=next()
+  assert.deepEqual([a.bpm,b.bpm,d.bpm],[120,90,60])
+  assert.equal(d.score.groups[0].activity,Math.max(20,Math.round(a.score.groups[0].activity/2)))
+  assert.equal(next().bpm,120)
+  assert.equal(c.effectiveSettings.target,30)
+  form.scenes[0].endBpm=141
+  assert.throws(()=>c.setForm(form))
+})
+
 test("every concrete PCS12 set round trips, inversions preserve T/I and interval vectors",()=>{
   assert.equal(SC.sets.size,4096)
   for(let bits=0;bits<4096;bits++){

@@ -20,11 +20,13 @@ namespace SC {
     }
     private form=emptyForm()
     private position=0
+    private sceneTarget?:number
     setForm(form:Form){
       if(!formOK(form))throw Error("Invalid form")
       this.form=structuredClone(form)
       this.position=0
       this.cancel()
+      this.setTarget(sceneAt(this.form,0)?.scene.target)
     }
     private hold=false
     private age=0
@@ -36,7 +38,7 @@ namespace SC {
     private forks:Fork[]
     private cursor=0
     constructor(private score=initial(),private seed=777,private past:Score[]=[],private round=0,
-      private model:Model="Boltzmann",private explore=42,private settings=defaults,forks?:Fork[],cursor=0,private preferences=neutral()){
+      private model:Model="Sentiment",private explore=42,private settings:Settings=defaults,forks?:Fork[],cursor=0,private preferences=neutral()){
       this.forks=forks??[{id:0,parent:-1,score,title:this.move}]
       this.cursor=cursor
       this.result=this.generate()
@@ -45,9 +47,21 @@ namespace SC {
       const {score,pending,hold,age,bar,move,round,past,result,revision,seed,forks,cursor,memory}=this
       return immutable({form:this.form,position:this.position,preferences:structuredClone(this.preferences),score,pending,hold,age,bar,move,round,past:past.slice(),result,revision,seed,forks:forks.slice(),cursor,memory} as const)
     }
+    get effectiveSettings():Settings{
+      const target=this.sceneTarget
+      return target===undefined?this.settings:{...this.settings,target}
+    }
+    private setTarget(target:number|undefined){
+      if(target===this.sceneTarget)return
+      this.sceneTarget=target
+      if(this.model==="Sentiment"){
+        this.revision++
+        this.result=this.generate()
+      }
+    }
     private generate():ReturnType<typeof propose>{
       try{
-        return propose(this.score,(this.seed+Math.imul(this.round,7919))>>>0,this.past,this.model,this.explore,this.settings,this.revision,this.preferences)
+        return propose(this.score,(this.seed+Math.imul(this.round,7919))>>>0,this.past,this.model,this.explore,this.effectiveSettings,this.revision,this.preferences)
       }catch{
         return {pool:[],choices:[],rejected:{"Model failed":1}}
       }
@@ -67,7 +81,12 @@ namespace SC {
     cancel(){this.learnPending=false;this.pending=undefined;this.path=[];this.wait=false}
     toggleHold(){this.hold=!this.hold;if(this.hold)this.cancel()}
     resetAge(){this.age=0}
-    rewind(){this.position=0;this.age=this.bar=0;this.memory={};this.cancel()}
+    rewind(){
+      this.position=this.age=this.bar=0
+      this.memory={}
+      this.cancel()
+      this.setTarget(sceneAt(this.form,0)?.scene.target)
+    }
     choose(m:Move,live:boolean){
       if(m.revision!==undefined&&m.revision!==this.revision||!valid(m.score))return false
       this.path=[];this.wait=false
@@ -95,9 +114,10 @@ namespace SC {
     }
     advance(auto:boolean,rate:number,bpm:number,mix:number[],editing=false):Bar{
       const running=this.form.enabled&&!this.hold&&!editing
-      const pos=running?this.position:Math.max(0,this.position-1)
-      const cue=sceneAt(this.form,pos)
       const manual=!!this.pending||!!this.path.length||this.wait
+      const pos=running&&!manual?this.position:Math.max(0,this.position-1)
+      const cue=sceneAt(this.form,pos)
+      this.setTarget(cue?.scene.target)
       if(editing){ /* freeze pending decisions while editing */ }
       else if(this.wait)this.wait=false
       else if(this.pending||this.path.length){
@@ -111,7 +131,7 @@ namespace SC {
         this.commit(sample(this.result.choices,random(this.seed^Math.imul(this.bar,104729))))
       const arranged=orchestrate(this.score,this.form,pos,this.seed)
       if(running&&!manual)this.position++
-      const b={score:arranged,window:this.bar,seed:barSeed(this.seed,++this.bar),bpm:cue?.scene.bpm||bpm,move:this.move,mix,memory:this.memory}
+      const b={score:arranged,window:this.bar,seed:barSeed(this.seed,++this.bar),bpm:cue?sceneValues(cue.scene,cue.offset,bpm).bpm:bpm,move:this.move,mix,memory:this.memory}
       this.memory=renderWindow(b).memory
       this.age++
       return b

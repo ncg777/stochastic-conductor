@@ -12,6 +12,14 @@ See [MILESTONES.md](MILESTONES.md) for milestones 6–14, worked examples, contr
 - **Session** selects MIDI devices, learns command notes and exports MIDI. Output and clock are opt-in. **Panic** stops playback and clears queued MIDI.
 - **Novelty** favors unfamiliar moves. **Continuity** can learn your feature preferences locally. The Prism and Orbit patches add additive and FM synthesis.
 
+## Conduct by sentiment
+
+New performances start with **Sentiment** and the **fifth** KComplexExplorer preset. Open **Lab**, set **Sentiment target** from -100 to +100 and choose **Apply & resample**. The default +100 favors high predictions. Zero favors neutral predictions. Individual Forte rotations can score differently. In fifth, `6-20.00` scores +1 and `7-35.11` scores about -0.862.
+
+Try a three-scene form with Mood values +100, 0 and -100. Enable Auto and use a decision interval shorter than each scene. Leave Forte blank for the later scenes to let the conductor choose the harmony. Use **End BPM** and **End density** to shape each transition.
+
+Use **Import KComplexExplorer preset** in Lab to load another trained v1 export. **Use fifth** restores the bundled table. Save a personality or session to keep custom scores across reloads.
+
 ## Choose a harmony
 
 Enter `7-35.11` for C major and press Enter, or choose an entry in the catalogue and set its rotation. The catalogue uses **ultra-mega-enumerator PCS12** conventions, including distinct A/B forms and lowercase z. Input is case-insensitive. A bare identifier selects rotation .00. Symmetric sets display their lowest equivalent rotation. The pitch buttons, interval vector and related sets all use the concrete realization.

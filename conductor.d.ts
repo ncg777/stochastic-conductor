@@ -125,7 +125,7 @@ declare namespace SC {
     function wordAt(counts: number[], rank: number): number[];
     function wordRank(word: number[], counts: number[]): number;
     const balanced: (n: number) => number[];
-    function partition(s: Score, rank: number): void;
+    function partition(s: Score, rank: number, counts?: number[]): void;
     function permuteSteps(g: Group, rank: number): void;
     const motions: readonly ["Static", "Phase", "Register", "Density", "Walsh", "Euclidean", "Lehmer", "Polynomial"];
     interface SectionRule {
@@ -139,6 +139,9 @@ declare namespace SC {
         forte: string;
         bpm: number;
         density: number;
+        endBpm?: number;
+        endDensity?: number;
+        target?: number;
     }
     interface Form {
         enabled: boolean;
@@ -152,6 +155,10 @@ declare namespace SC {
         scene: Scene;
         offset: number;
     } | undefined;
+    function sceneValues(scene: Scene, offset: number, transport: number): {
+        bpm: number;
+        density: number;
+    };
     function orchestrate(score: Score, f: Form, pos: number, seed: number): Score;
     function destination(s: Score, scene: Scene): Move;
 }
@@ -161,6 +168,9 @@ declare namespace SC {
     function randomPolynomial(n: number, rng: () => number): number[];
     function mapPattern(g: Group, order: number[]): void;
     function permutationPanel(s: Score, refresh: (pcs: number[]) => void): () => number[] | undefined;
+}
+declare namespace SC {
+    const fifth: readonly number[];
 }
 declare namespace SC {
     export interface Move {
@@ -174,7 +184,7 @@ declare namespace SC {
         weight: number;
         family: number;
     }
-    export type Model = "Novelty" | "Uniform" | "Boltzmann" | "Continuity";
+    export type Model = "Sentiment" | "Novelty" | "Uniform" | "Boltzmann" | "Continuity";
     type Emit = (title: string, detail: string, cost: number, edit: (s: Score) => void) => void;
     export type Operator = (s: Score, r: () => number, emit: Emit, past: Score[]) => void;
     export const operators: Operator[];
@@ -185,8 +195,17 @@ declare namespace SC {
         diversity: number;
         budget: number;
     };
-    export type Settings = typeof defaults;
-    export const bounds: Record<keyof Settings, number[]>;
+    export interface SentimentPreset {
+        name: string;
+        scores: number[];
+    }
+    export type Settings = typeof defaults & {
+        target?: number;
+        preset?: SentimentPreset;
+    };
+    export function sentiment(pcs: number[], settings?: Settings): number;
+    export function importSentiment(data: any): SentimentPreset;
+    export const bounds: Record<keyof typeof defaults, number[]>;
     export function settingsOK(x: Settings): boolean;
     export function features(a: Score, b: Score, past: Score[]): {
         common: number;
@@ -201,7 +220,7 @@ declare namespace SC {
         id: string;
         version: number;
         controls: string[];
-        terms: (f: Features, cost: number) => Record<string, number>;
+        terms: (f: Features, cost: number, pcs: number[], settings: Settings) => Record<string, number>;
     }
     export const models: Record<Model, Scorer>;
     export const traits: readonly ["common", "distance", "onset", "register", "texture", "repetition"];
@@ -213,13 +232,7 @@ declare namespace SC {
     export function learnChoice(p: Preferences, chosen: Move, choices: Move[]): void;
     export const neutral: () => Preferences;
     export const preferencesOK: (p: Preferences) => boolean;
-    export function propose(score: Score, seed: number, past: Score[], model: Model, explore: number, settings?: {
-        limit: number;
-        common: number;
-        novelty: number;
-        diversity: number;
-        budget: number;
-    }, revision?: number, preferences?: Preferences): {
+    export function propose(score: Score, seed: number, past: Score[], model: Model, explore: number, settings?: Settings, revision?: number, preferences?: Preferences): {
         pool: Move[];
         choices: Move[];
         rejected: Record<string, number>;
@@ -255,6 +268,7 @@ declare namespace SC {
         configureLearning(p: Preferences): void;
         private form;
         private position;
+        private sceneTarget?;
         setForm(form: Form): void;
         private hold;
         private age;
@@ -265,13 +279,7 @@ declare namespace SC {
         private result;
         private forks;
         private cursor;
-        constructor(score?: Score, seed?: number, past?: Score[], round?: number, model?: Model, explore?: number, settings?: {
-            limit: number;
-            common: number;
-            novelty: number;
-            diversity: number;
-            budget: number;
-        }, forks?: Fork[], cursor?: number, preferences?: Preferences);
+        constructor(score?: Score, seed?: number, past?: Score[], round?: number, model?: Model, explore?: number, settings?: Settings, forks?: Fork[], cursor?: number, preferences?: Preferences);
         get snapshot(): {
             readonly form: Form;
             readonly position: number;
@@ -295,14 +303,10 @@ declare namespace SC {
             readonly cursor: number;
             readonly memory: Memory;
         };
+        get effectiveSettings(): Settings;
+        private setTarget;
         private generate;
-        resample(model?: Model, explore?: number, settings?: {
-            limit: number;
-            common: number;
-            novelty: number;
-            diversity: number;
-            budget: number;
-        }): void;
+        resample(model?: Model, explore?: number, settings?: Settings): void;
         private path;
         private wait;
         follow(path: Move[], wait: boolean): void;
