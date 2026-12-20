@@ -19,7 +19,7 @@ namespace SC {
   }
   export interface Group {parent?:number; bits?:number; name:string; level:number; activity:number; players:Player[]}
   export interface Score {pcs:number[]; groups:Group[]}
-  export interface Bar {legacy?:boolean;window?:number; memory?:Memory; score:Score; seed:number; bpm:number; move:string; mix:number[]}
+  export interface Bar {legacy?:boolean;classic?:boolean;window?:number; memory?:Memory; score:Score; seed:number; bpm:number; move:string; mix:number[]}
   export interface Event {channel?:number; beat:number; length:number; pitch:number; patch:Patch; gain:number; group:number; pan:number}
   export const mod = (x:number,n=12) => ((x%n)+n)%n
   export const clamp = (x:number,min:number,max:number) => Math.max(min,Math.min(max,x))

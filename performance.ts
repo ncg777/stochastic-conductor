@@ -1,5 +1,5 @@
 namespace SC {
-  export const versions={version:2,planner:2,random:1,models:1}
+  export const versions={version:2,planner:3,random:1,models:1}
   export interface Fork {id:number;parent:number;score:Score;title:string}
   export const barSeed=(seed:number,n:number)=>(seed+Math.imul(n,2654435761))>>>0
   // Scores are shared by the recording, proposals and history. Freeze each only once.
@@ -160,6 +160,10 @@ namespace SC {
         e&&Number.isFinite(e.beat)&&e.beat>=0&&e.beat<4&&int(e.pitch,0,127)&&Number.isFinite(e.length)&&e.length>0&&e.length<=4))
   }
   export function migrate(d:any){
+    if(d.version===2&&d.planner===2){
+      for(const b of d.tape)b.classic=true
+      d.planner=versions.planner
+    }
     if(d.version===1){
       for(const score of [d.score,...d.past,...d.tape.map((b:Bar)=>b.score)]){
         score.groups.forEach((g:Group,i:number)=>g.players.forEach((p,j)=>p.id=1+i*5+j))

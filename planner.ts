@@ -67,7 +67,46 @@ namespace SC {
     }
     return steps
   }
-  export function renderWindow({score,seed,legacy=false,window=0,memory={}}:Bar){
+  // Degree contours from arp and riseandfalls. Keep the two endpoints of
+  // expanding runs distinct in register even when they repeat a pitch class.
+  const runs=[
+    [0,1,2,3], [3,3,2,3,2,1,3,2,1,0], [0,1,2,3,2,1],
+    [3,2,1,0], [0,0,1,0,1,2,0,1,2,3], [3,2,1,0,1,2]
+  ]
+  const arcs=[
+    [0,4,2], [0,2,4,3,2,1], [0,1,2,3,4,2],
+    [0,3,6,4,2], [0,2,4,6,3], [0,6,4,2]
+  ]
+  function phrase(p:Player,pcs:number[],base:number,seed:number,window:number){
+    const phase=window%4, n=pcs.length, melody=p.role==="Melody"
+    // Undo only the within-phrase seed advance. Seeking and previewing any
+    // single bar reconstructs both lines without consuming the activity RNG.
+    const phraseSeed=barSeed(seed,-phase)
+    const shared=random(phraseSeed^(phraseSeed>>>16)), rng=random(phraseSeed^Math.imul(p.id!,0x85ebca6b))
+    const choose=(bank:number[][])=>bank[(Math.floor(shared()*bank.length)+p.id!)%bank.length]
+    const a=choose(melody?arcs:runs), b=choose(melody?runs:arcs)
+    const start=Math.floor(rng()*n), stride=n>=5&&!melody?2:1
+    const highFirst=rng()<.5?1:0
+    const at=(line:number[],i:number)=>line[i%line.length]
+    const tone=(degree:number)=>pcs[mod(degree,n)]+12*Math.floor(degree/n)
+    // Shift a complete contour into range before folding individual extremes.
+    const bounds=a.map(x=>tone(start+(x-a[0])*stride))
+    const shift=12*Math.round((5.5-(Math.min(...bounds)+Math.max(...bounds))/2)/12)
+    return (i:number,last:boolean,previous?:number)=>{
+      // State, sequence, weave two opposing lines, then recall and resolve.
+      const k=phase===2?Math.floor(i/2):i
+      const offset=phase===2&&i%2 ? b[0]-at(b,k+1) : at(a,k)-a[0]
+      const degree=start+(phase===1?1:0)+(phase===3&&last?0:offset*stride)
+      const raw=tone(degree)+shift
+      const low=base-6+mod(raw+6)
+      let pitch=phase===1?low+12*((i+highFirst)%2):base+raw
+      if(pitch<base-6)pitch=low
+      if(pitch>base+17)pitch=low+12
+      if(pitch===previous)pitch+=pitch<base+6?12:-12
+      return pitch
+    }
+  }
+  export function renderWindow({score,seed,legacy=false,classic=false,window=0,memory={}}:Bar){
     const out:Event[]=[], next:Memory={}
     const root=Math.floor(random(seed)()*score.pcs.length)
     const voices=score.groups.flatMap((g,i)=>g.players.map((p,j)=>({g,i,p,j})))
@@ -95,6 +134,17 @@ namespace SC {
         return track
       }
       const steps=onsets(p,window,rng)
+      if(!legacy&&!classic&&(p.role==="Melody"||p.role==="Arpeggio")){
+        const pitch=phrase(p,pcs,base,seed,window)
+        const hits=steps.filter((_,k)=>!k||rng()*100<g.activity)
+        hits.forEach((step,k)=>{
+          const last=k===hits.length-1
+          const gap=((hits[k+1]??16)-step)/4
+          const gate=last ? .96 : p.role==="Melody" ? (k%3===1 ? .58 : .88) : (k%2 ? .55 : .8)
+          emit(step/4,Math.min(gap*gate,p.role==="Melody"?4:1),pitch(k,last,track.at(-1)?.pitch))
+        })
+        return track
+      }
       let degree=root+j
       steps.forEach((step,k)=>{
         if(k && rng()*100>=g.activity)return

@@ -34,6 +34,7 @@ declare namespace SC {
     }
     interface Bar {
         legacy?: boolean;
+        classic?: boolean;
         window?: number;
         memory?: Memory;
         score: Score;
@@ -112,7 +113,7 @@ declare namespace SC {
     export type Behaviour = (input: BehaviourInput) => [degree: number, length: number];
     export const behaviours: Record<Player["role"], Behaviour>;
     export function onsets(p: Player, window: number, rng: () => number): number[];
-    export function renderWindow({ score, seed, legacy, window, memory }: Bar): {
+    export function renderWindow({ score, seed, legacy, classic, window, memory }: Bar): {
         events: Event[];
         memory: Memory;
     };

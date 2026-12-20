@@ -14,6 +14,36 @@ const mix=[1,1,1,1]
 const advance=c=>c.advance(true,1,120,mix)
 const json=JSON.stringify
 
+test("phrases answer in alternating registers, weave and recall across the bar grid",()=>{
+  const s=SC.initial()
+  for(const g of s.groups)g.activity=100
+  const bars=SC.previewBars(Array(8).fill(s),777,0,90,mix,{})
+  for(const p of SC.musicians(s).filter(p=>["Melody","Arpeggio"].includes(p.role))){
+    const base=12*(p.octave+1)
+    const lines=bars.map(b=>SC.renderWindow(b).memory[p.id].map(e=>e.pitch))
+    const [a,answer,weave,recall]=lines
+    assert.deepEqual(recall.slice(0,-1),a.slice(0,-1))
+    assert.equal(recall.at(-1)%12,a[0]%12)
+    assert.notDeepEqual(weave,a)
+    for(const [i,x] of answer.entries()){
+      if(i)assert.notEqual(x>=base+6,answer[i-1]>=base+6)
+      assert.equal(x%12,s.pcs[(s.pcs.indexOf(a[i]%12)+1)%s.pcs.length])
+    }
+    for(const line of lines)assert.ok(line.every((x,i)=>x!==line[i-1]&&x>=base-6&&x<=base+17))
+  }
+})
+
+test("single pitch allocations alternate octaves and planner 2 tapes retain their old notes",()=>{
+  const s=SC.initial()
+  s.pcs=[11]
+  s.groups[3].activity=100
+  const b=SC.previewBars([s],777,0,90,mix,{})[0]
+  const line=SC.renderWindow(b).memory[7]
+  assert.ok(line.every((e,i)=>e.pitch%12===11&&(!i||Math.abs(e.pitch-line[i-1].pitch)===12)))
+  const d=SC.migrate({...SC.versions,planner:2,settings:{...SC.defaults},tape:[structuredClone(b)]})
+  assert.ok(SC.renderWindow(d.tape[0]).memory[7].every(e=>e.pitch===83))
+})
+
 test("all models require a positive shared set independently of destination and target",()=>{
   const a=SC.initial(),b=structuredClone(a)
   SC.changeField(b,SC.parseForte("7-35.11"))

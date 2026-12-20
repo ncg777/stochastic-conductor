@@ -4,6 +4,8 @@ Open [index.html](index.html) in a recent desktop browser. The built instrument 
 
 ## New performance tools
 
+**Melody and Arpeggio** players develop a four-bar phrase automatically. Listen for the opening figure, a transposed answer alternating registers, two interleaved runs, then a return to the starting pitch class. Melody favors uneven rises and falls. Arpeggio favors straight, reversing and expanding runs. The players follow their group’s current pitch classes and retain their own rhythm and activity settings. Hold a harmony for eight bars to hear two phrases.
+
 See [MILESTONES.md](MILESTONES.md) for milestones 6–14, worked examples, controls and remaining acceptance targets.
 
 - **Form** schedules scenes and independent section rules. Try **Load 6-20 excursion**, apply and press Space.
