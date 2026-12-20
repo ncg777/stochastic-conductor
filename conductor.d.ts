@@ -173,6 +173,20 @@ declare namespace SC {
     const fifth: readonly number[];
 }
 declare namespace SC {
+    interface SentimentPreset {
+        name: string;
+        scores: number[];
+    }
+    function sentiment(pcs: number[], settings?: Settings): number;
+    function validPreset(p: SentimentPreset): boolean;
+    function importSentiment(data: any): SentimentPreset;
+    function transition(from: number[], to: number[], settings?: Settings): {
+        shared: number;
+        score: number;
+        reason: string;
+    };
+}
+declare namespace SC {
     export interface Move {
         revision?: number;
         features?: Features;
@@ -195,16 +209,10 @@ declare namespace SC {
         diversity: number;
         budget: number;
     };
-    export interface SentimentPreset {
-        name: string;
-        scores: number[];
-    }
     export type Settings = typeof defaults & {
         target?: number;
         preset?: SentimentPreset;
     };
-    export function sentiment(pcs: number[], settings?: Settings): number;
-    export function importSentiment(data: any): SentimentPreset;
     export const bounds: Record<keyof typeof defaults, number[]>;
     export function settingsOK(x: Settings): boolean;
     export function features(a: Score, b: Score, past: Score[]): {

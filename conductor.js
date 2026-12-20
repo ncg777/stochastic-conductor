@@ -1426,6 +1426,37 @@ var SC;
 })(SC || (SC = {}));
 var SC;
 (function (SC) {
+    function sentiment(pcs, settings = SC.defaults) {
+        return (settings.preset?.scores ?? SC.fifth)[SC.mask(pcs)];
+    }
+    SC.sentiment = sentiment;
+    function validPreset(p) {
+        return !!p && typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 128 &&
+            Array.isArray(p.scores) && p.scores.length === 4096 && p.scores.every(x => Number.isFinite(x) && Math.abs(x) <= 1);
+    }
+    SC.validPreset = validPreset;
+    function importSentiment(data) {
+        const p = data?.preset ?? data, table = p?.snapshot?.predictedSentimentScores;
+        if (data?.schemaVersion !== 1 || p?.schemaVersion !== 1 || !table || Object.keys(table).length !== 4096)
+            throw Error("Expected a trained KComplexExplorer v1 preset with 4096 predictions.");
+        const preset = { name: p.name, scores: Array.from({ length: 4096 }, (_, i) => table[SC.fullName(SC.pitchesOf(i))]) };
+        if (!validPreset(preset))
+            throw Error("Check preset name, Forte rotations and score range.");
+        return preset;
+    }
+    SC.importSentiment = importSentiment;
+    // The KComplexExplorer classifier assigns +1 only above the neutral band.
+    // A gesture within the current field is not a harmonic transition.
+    function transition(from, to, settings = SC.defaults) {
+        const a = SC.mask(from), b = SC.mask(to), shared = a & b;
+        const score = (settings.preset?.scores ?? SC.fifth)[shared];
+        const reason = a === b ? "" : !shared ? "No shared pitches" : score > 1 / 3 ? "" : "Intersection sentiment is not positive";
+        return { shared, score, reason };
+    }
+    SC.transition = transition;
+})(SC || (SC = {}));
+var SC;
+(function (SC) {
     const pick = (a, r) => a[Math.floor(r() * a.length)];
     const names = (pcs) => pcs.map(x => SC.notes[x]).join("  ");
     const harmony = ({ pcs }, r, emit) => {
@@ -1493,28 +1524,10 @@ var SC;
     };
     SC.operators = [harmony, rhythm, texture, register];
     SC.defaults = { limit: 100, common: 0, novelty: 0, diversity: 40, budget: 40 };
-    function sentiment(pcs, settings = SC.defaults) {
-        return (settings.preset?.scores ?? SC.fifth)[SC.mask(pcs)];
-    }
-    SC.sentiment = sentiment;
-    function validPreset(p) {
-        return !!p && typeof p.name === "string" && p.name.trim().length > 0 && p.name.length <= 128 &&
-            Array.isArray(p.scores) && p.scores.length === 4096 && p.scores.every(x => Number.isFinite(x) && Math.abs(x) <= 1);
-    }
-    function importSentiment(data) {
-        const p = data?.preset ?? data, table = p?.snapshot?.predictedSentimentScores;
-        if (data?.schemaVersion !== 1 || p?.schemaVersion !== 1 || !table || Object.keys(table).length !== 4096)
-            throw Error("Expected a trained KComplexExplorer v1 preset with 4096 predictions.");
-        const preset = { name: p.name, scores: Array.from({ length: 4096 }, (_, i) => table[SC.fullName(SC.pitchesOf(i))]) };
-        if (!validPreset(preset))
-            throw Error("Check preset name, Forte rotations and score range.");
-        return preset;
-    }
-    SC.importSentiment = importSentiment;
     SC.bounds = { limit: [0, 100], common: [0, 12], novelty: [0, 16], diversity: [0, 100], budget: [1, 128] };
     function settingsOK(x) {
         return !!x && (x.target === undefined || SC.int(x.target, -100, 100)) &&
-            (x.preset === undefined || validPreset(x.preset)) && Object.entries(SC.bounds).every(([k, [a, b]]) => SC.int(x[k], a, b));
+            (x.preset === undefined || SC.validPreset(x.preset)) && Object.entries(SC.bounds).every(([k, [a, b]]) => SC.int(x[k], a, b));
     }
     SC.settingsOK = settingsOK;
     function features(a, b, past) {
@@ -1540,7 +1553,7 @@ var SC;
     SC.features = features;
     SC.models = {
         Sentiment: { id: "sentiment", version: 1, controls: ["explore", "target"], terms: (_, cost, pcs, settings) => ({
-                sentimentGap: Math.abs(sentiment(pcs, settings) - (settings.target ?? 100) / 100), operator: .15 * cost
+                sentimentGap: Math.abs(SC.sentiment(pcs, settings) - (settings.target ?? 100) / 100), operator: .15 * cost
             }) },
         Novelty: { id: "novelty", version: 1, controls: ["explore"], terms: f => ({
                 memory: f.repetition * .16, proximity: 1 / (1 + f.distance), rhythm: .5 / (1 + f.onset), register: .25 / (1 + f.register)
@@ -1594,6 +1607,9 @@ var SC;
             if (seen.has(id))
                 return reject("Duplicate or unchanged");
             seen.add(id);
+            const { reason } = SC.transition(score.pcs, next.pcs, settings);
+            if (reason)
+                return reject(reason);
             const f = features(score, next, past);
             if (f.common < settings.common)
                 return reject("Common-tone minimum");
@@ -1730,8 +1746,14 @@ var SC;
         path = [];
         wait = false;
         follow(path, wait) {
-            if (path.length > 7 || path.some(m => !SC.valid(m.score)))
+            let previous = this.pending?.score ?? this.score;
+            if (path.length > 7)
                 throw Error("Invalid continuation");
+            for (const m of path) {
+                if (!SC.valid(m.score) || SC.transition(previous.pcs, m.score.pcs, this.settings).reason)
+                    throw Error("Invalid continuation");
+                previous = m.score;
+            }
             this.path = path.slice();
             this.wait = wait;
         }
@@ -1746,7 +1768,7 @@ var SC;
             this.setTarget(SC.sceneAt(this.form, 0)?.scene.target);
         }
         choose(m, live) {
-            if (m.revision !== undefined && m.revision !== this.revision || !SC.valid(m.score))
+            if (m.revision !== undefined && m.revision !== this.revision || !SC.valid(m.score) || SC.transition(this.score.pcs, m.score.pcs, this.settings).reason)
                 return false;
             this.path = [];
             this.wait = false;
@@ -1798,8 +1820,14 @@ var SC;
                 this.commit(move);
                 this.path = rest;
             }
-            else if (running && cue?.offset === 0)
-                this.commit(SC.destination(this.score, cue.scene));
+            else if (running && cue?.offset === 0) {
+                const arrival = SC.destination(this.score, cue.scene);
+                const { reason } = SC.transition(this.score.pcs, arrival.score.pcs, this.settings);
+                if (reason)
+                    this.move = "Scene held - " + reason;
+                else
+                    this.commit(arrival);
+            }
             else if (!this.hold && auto && this.age >= rate && this.result.choices.length)
                 this.commit(SC.sample(this.result.choices, SC.random(this.seed ^ Math.imul(this.bar, 104729))));
             const arranged = SC.orchestrate(this.score, this.form, pos, this.seed);
@@ -2396,7 +2424,7 @@ var SC;
                         SC.changeField(next, pcs);
                         const f = SC.features(score, next, history);
                         const cost = (pcs.length + score.pcs.length - 2 * f.common) / 12;
-                        if (SC.valid(next) && f.common >= q.settings.common && cost > 0 && cost * 100 <= q.settings.limit &&
+                        if (SC.valid(next) && !SC.transition(score.pcs, pcs, q.settings).reason && f.common >= q.settings.common && cost > 0 && cost * 100 <= q.settings.limit &&
                             !(q.settings.novelty && history.slice(-q.settings.novelty).some(s => SC.mask(s.pcs) === SC.mask(pcs)))) {
                             move = { ...move, title: "Index " + SC.fullName(pcs), detail: pcs.join(" "), family: 0, score: next, cost, features: f };
                             break;
@@ -2413,7 +2441,7 @@ var SC;
                     const mutations = SC.propose(move.score, q.seed + step + i, history, q.model, q.explore, q.settings, q.revision, q.preferences).pool;
                     for (const mutant of mutations.slice(0, 8)) {
                         const f = SC.features(score, mutant.score, history);
-                        if (f.common >= q.settings.common && mutant.cost < move.cost && JSON.stringify(mutant.score) !== JSON.stringify(score))
+                        if (!SC.transition(score.pcs, mutant.score.pcs, q.settings).reason && f.common >= q.settings.common && mutant.cost < move.cost && JSON.stringify(mutant.score) !== JSON.stringify(score))
                             move = { ...mutant, revision: q.revision, title: "Mutation · " + mutant.title };
                     }
                 }
@@ -2716,10 +2744,20 @@ var SC=createEngine();
             dialog.scrollTop = 0;
         }
     }
+    function intersectionText(from, to) {
+        if (SC.mask(from) === SC.mask(to))
+            return "Same field";
+        const { shared, score: prediction, reason } = SC.transition(from, to, settings);
+        if (!shared)
+            return "Blocked - " + reason;
+        return "Intersection " + SC.fullName(SC.pitchesOf(shared)) + " / " + prediction.toFixed(4) + (reason ? " (blocked)" : " (positive)");
+    }
     function choose(m) {
         if (replaying)
             return notify("Stop replay before conducting");
         endPreview();
+        if (SC.transition(score.pcs, m.score.pcs, settings).reason)
+            return notify(intersectionText(score.pcs, m.score.pcs));
         if (!engine.choose(m, playing))
             return notify("Score changed. Select again.");
         sync();
@@ -2916,6 +2954,7 @@ var SC=createEngine();
         function draw() {
             modal("Configure orchestra", `<p>Each musician inherits the harmonic field and section activity. Automatic decisions wait while you edit.</p>
       <fieldset><legend>Harmonic field · select a Forte number</legend>
+        <output id="intersection"></output>
         <div id="picker"></div><div class="config">${SC.notes.map((name, i) => `<button id="pc${i}" class="pitch" aria-pressed="${draft.pcs.includes(i)}">${name}</button>`).join("")}</div>
         <div class="config"><strong id="collection"></strong>
         <button id="hex" class="plain">6-20</button><button id="diatonic" class="plain">7-35</button>
@@ -2944,6 +2983,7 @@ var SC=createEngine();
                 SC.changeField(draft, pcs.sort((a, b) => a - b));
                 SC.notes.forEach((_, i) => SC.$("pc" + i).setAttribute("aria-pressed", String(pcs.includes(i))));
                 label("collection", SC.fullName(pcs) + " · " + SC.harmonic(pcs)[1] + " / Sentiment " + SC.sentiment(pcs, settings).toFixed(3));
+                label("intersection", intersectionText(score.pcs, pcs));
                 SC.picker(draft, pitches);
                 SC.matrix(draft);
                 updateOrder();
@@ -2995,6 +3035,8 @@ var SC=createEngine();
                 read();
                 if (!SC.valid(draft))
                     return label("error", "Check polynomial permutations, coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.");
+                if (SC.transition(score.pcs, draft.pcs, settings).reason)
+                    return label("error", intersectionText(score.pcs, draft.pcs));
                 choose({ title: "Orchestra edit", score: draft, family: 2, weight: 1, cost: 0, detail: "" });
                 dialog.close();
             });
@@ -3078,14 +3120,17 @@ var SC=createEngine();
         const forks = engine.snapshot.forks.slice().reverse();
         const displayed = result, preferences = engine.snapshot.preferences;
         modal("Branching lab", `<p>${model()} · Seed ${seed} · Round ${round} · ${result.pool.length} valid proposals</p>
-      <fieldset><legend>Personality</legend><div class="config">
-      <label>Sentiment target <input id="targetMood" type="number" min="-100" max="100" required value="${settings.target ?? 100}"></label>
+      <fieldset><legend>Harmonic transitions &middot; all models</legend>
+      <p>Changing the field requires shared pitches. Their intersection must score above 1/3 in the active preset.</p>
+      <div class="config">
       <button class="plain" id="loadMood">Import KComplexExplorer preset</button>
       <input type="file" accept=".json" id="moodFile" hidden>
       <button class="plain" id="useFifth">Use fifth</button></div>
       <p id="moodInfo">${esc(settings.preset?.name ?? "fifth")} &middot; ${SC.fullName(score.pcs)} scores ${SC.sentiment(score.pcs, settings).toFixed(3)}.
-      ${model() === "Sentiment" ? "Current target " + (engine.effectiveSettings.target ?? 100) + "." : "Choose Sentiment in Perform to use these scores."}
-      Targets run from -100 through neutral 0 to +100. Scene targets override this setting.</p><div class="config">
+      </p></fieldset>
+      <fieldset><legend>Personality</legend>
+      <p>Only the Sentiment model ranks destinations by target (-100 to +100). Scene targets override this value.</p>
+      <div class="config"><label>Sentiment target <input id="targetMood" type="number" min="-100" max="100" required value="${settings.target ?? 100}"></label>
       ${keys.map(k => `<label>${fields[k]} <input type="number" id="opt${k}" min="${SC.bounds[k][0]}" max="${SC.bounds[k][1]}" value="${settings[k]}"></label>`).join("")}</div>
       <div class="actions"><button class="primary" id="update">Apply &amp; resample</button><button class="plain" id="resetOptions">Defaults</button>
       <button class="plain" id="preset">Save personality</button><button class="plain" id="restore">Load</button><input type="file" id="presetFile" accept=".json" hidden></div>
@@ -3106,7 +3151,7 @@ var SC=createEngine();
       <p>Auto samples the displayed finalists. ${model() === "Uniform" ? "Equal weights." : "Weight = exp(−cost / " + (.07 + value("explore") * .0093).toFixed(3) + ")."} Expand a proposal for features and cost contributions.</p>
       <div class="scroll"><table><thead><tr><th>Proposal</th><th>Change</th><th>Cost</th><th>Auto</th></tr></thead><tbody>
       ${[...result.choices, ...result.pool.filter(m => !result.choices.includes(m))].map(m => `<tr><td><details><summary>${m.title}</summary>
-      ${SC.fullName(m.score.pcs)} sentiment ${SC.sentiment(m.score.pcs, settings).toFixed(4)}<br>${Object.entries(m.features).map(([k, v]) => k + " " + v).join(", ")}<br>Cost · ${Object.entries(m.terms).map(([k, v]) => k + " " + v.toFixed(3)).join(" + ")}</details></td>
+      ${SC.fullName(m.score.pcs)} sentiment ${SC.sentiment(m.score.pcs, settings).toFixed(4)}<br>${intersectionText(score.pcs, m.score.pcs)}<br>${Object.entries(m.features).map(([k, v]) => k + " " + v).join(", ")}<br>Cost · ${Object.entries(m.terms).map(([k, v]) => k + " " + v.toFixed(3)).join(" + ")}</details></td>
       <td>${esc(m.detail)}</td><td>${m.cost.toFixed(2)}</td><td>${result.choices.includes(m) ? (100 * m.weight / total).toFixed(1) + "%" : "–"}</td></tr>`).join("")}</tbody></table></div>`);
         const read = () => ({ ...Object.fromEntries(keys.map(k => [k, value("opt" + k)])),
             target: SC.input("targetMood").valueAsNumber, preset: settings.preset });
@@ -3229,7 +3274,7 @@ var SC=createEngine();
             modal("Musical form", `<div class="config"><label><input type="checkbox" id="enableForm" ${f.enabled ? "checked" : ""}> Enable form</label>
         <label><input type="checkbox" id="loopForm" ${f.loop ? "checked" : ""}> Loop</label><b id="formLength"></b></div>
         <div id="timeline"></div>
-        <p>Leave Forte blank to continue the field. BPM 0 follows the transport. End values ramp by bar from first to last. Blank ends stay constant. Mood sets the Sentiment target (-100 to 100) for Auto within a scene. Blank inherits Lab.</p>
+        <p>Leave Forte blank to continue the field. BPM 0 follows the transport. End values ramp by bar from first to last. Blank ends stay constant. Mood sets the Sentiment target (-100 to 100) for Auto within a scene. Blank inherits Lab. If the intersection fails, the previous field continues.</p>
         <div id="scenes">${f.scenes.map((x, i) => `<div class="config sceneRow" style="border-left-color:var(--c${i % 4})">
           <label>Name <input type="text" id="scene${i}" maxlength="24" value="${esc(x.name)}"></label>
           <label>Bars <input type="number" id="length${i}" min="1" max="1024" value="${x.bars}"></label>
@@ -3263,7 +3308,7 @@ var SC=createEngine();
                 f.scenes = [
                     { name: "Origin", bars: 8, forte: "6-20", bpm: 48, density: 95 },
                     { name: "Thin air", bars: 4, forte: "4-z15A", bpm: 36, density: 45 },
-                    { name: "Reflection", bars: 4, forte: "4-z29B.03", bpm: 36, density: 70 },
+                    { name: "Reflection", bars: 4, forte: "4-z29B.02", bpm: 36, density: 70 },
                     { name: "Return", bars: 8, forte: "6-20", bpm: 48, density: 110 }
                 ];
                 f.rules = SC.emptyForm().rules;
@@ -3282,7 +3327,7 @@ var SC=createEngine();
             click("previewForm", () => {
                 if (!check())
                     return;
-                const test = new SC.Conductor(score, seed);
+                const test = new SC.Conductor(score, seed, [], 0, model(), value("explore"), settings);
                 test.setForm(f);
                 previewBarsOnly(Array.from({ length: 4 }, () => test.advance(false, rate(), tempoValue(), mix())));
             });

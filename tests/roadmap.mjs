@@ -14,6 +14,51 @@ const mix=[1,1,1,1]
 const advance=c=>c.advance(true,1,120,mix)
 const json=JSON.stringify
 
+test("all models require a positive shared set independently of destination and target",()=>{
+  const a=SC.initial(),b=structuredClone(a)
+  SC.changeField(b,SC.parseForte("7-35.11"))
+  const shared=SC.mask(a.pcs)&SC.mask(b.pcs)
+  assert.equal(SC.fullName(SC.pitchesOf(shared)),"4-20.04")
+  assert.ok(SC.sentiment(b.pcs)<0)
+  assert.equal(SC.transition(a.pcs,b.pcs).reason,"")
+  assert.ok(SC.transition(a.pcs,SC.pitchesOf(4095^SC.mask(a.pcs))).reason)
+  const scores=Array(4096).fill(1/3)
+  scores[SC.mask(b.pcs)]=1
+  const settings={...SC.defaults,preset:{name:"Neutral",scores},target:100}
+  const m={score:b,title:"Manual",cost:0,weight:1,family:0,detail:""}
+  for(const model of Object.keys(SC.models)){
+    const c=new SC.Conductor(a,777,[],0,model,42,settings)
+    assert.ok(c.snapshot.result.rejected["Intersection sentiment is not positive"])
+    assert.ok(c.snapshot.result.pool.length)
+    assert.ok(c.snapshot.result.pool.every(x=>SC.mask(x.score.pcs)===SC.mask(a.pcs)))
+    assert.equal(c.choose(m,false),false)
+    assert.equal(c.choose(m,true),false)
+    assert.throws(()=>c.follow([m],false))
+    const form=SC.emptyForm()
+    form.enabled=true
+    form.scenes.push({name:"Blocked",bars:1,forte:"7-35.11",bpm:60,density:100})
+    c.setForm(form)
+    const bar=advance(c)
+    assert.match(bar.move,/Scene held/)
+    assert.equal(SC.mask(bar.score.pcs),SC.mask(a.pcs))
+  }
+  scores[shared]=1/3+1e-6
+  assert.equal(SC.transition(a.pcs,b.pcs,settings).reason,"")
+  scores[shared]=-1
+  assert.ok(SC.transition(a.pcs,b.pcs,settings).reason)
+})
+
+test("each search edge checks the actual predecessor, including index and mutation shortcuts",()=>{
+  const score=SC.initial(),settings={...SC.defaults,preset:{name:"Blocked",scores:Array(4096).fill(-1)}}
+  for(const method of SC.methods){
+    const paths=SC.continuations({score,past:[],model:"Uniform",seed:21,revision:0,depth:5,explore:42,settings,method})
+    for(const path of paths){
+      assert.equal(path.length,5)
+      for(const m of path)assert.equal(SC.mask(m.score.pcs),SC.mask(score.pcs))
+    }
+  }
+})
+
 test("fifth scores match the exported rotations and steer identical proposal pools",()=>{
   assert.equal(SC.fifth.length,4096)
   assert.ok(SC.fifth.every(x=>Number.isFinite(x)&&Math.abs(x)<=1))

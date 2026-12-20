@@ -32,9 +32,16 @@ namespace SC {
     html("content",body)
     if(!dialog.open){dialog.showModal();dialog.scrollTop=0}
   }
+  function intersectionText(from:number[],to:number[]){
+    if(mask(from)===mask(to))return "Same field"
+    const {shared,score:prediction,reason}=transition(from,to,settings)
+    if(!shared)return "Blocked - "+reason
+    return "Intersection "+fullName(pitchesOf(shared))+" / "+prediction.toFixed(4)+(reason?" (blocked)":" (positive)")
+  }
   function choose(m:Move){
     if(replaying)return notify("Stop replay before conducting")
     endPreview()
+    if(transition(score.pcs,m.score.pcs,settings).reason)return notify(intersectionText(score.pcs,m.score.pcs))
     if(!engine.choose(m,playing))return notify("Score changed. Select again.")
     sync();cards();groups();state()
     dirty=true
@@ -199,6 +206,7 @@ namespace SC {
     function draw(){
       modal("Configure orchestra",`<p>Each musician inherits the harmonic field and section activity. Automatic decisions wait while you edit.</p>
       <fieldset><legend>Harmonic field · select a Forte number</legend>
+        <output id="intersection"></output>
         <div id="picker"></div><div class="config">${notes.map((name,i)=>`<button id="pc${i}" class="pitch" aria-pressed="${draft.pcs.includes(i)}">${name}</button>`).join("")}</div>
         <div class="config"><strong id="collection"></strong>
         <button id="hex" class="plain">6-20</button><button id="diatonic" class="plain">7-35</button>
@@ -226,6 +234,7 @@ namespace SC {
         changeField(draft,pcs.sort((a,b)=>a-b))
         notes.forEach((_,i)=>$("pc"+i).setAttribute("aria-pressed",String(pcs.includes(i))))
         label("collection",fullName(pcs)+" · "+harmonic(pcs)[1]+" / Sentiment "+sentiment(pcs,settings).toFixed(3))
+        label("intersection",intersectionText(score.pcs,pcs))
         picker(draft,pitches)
         matrix(draft);updateOrder()
       }
@@ -262,6 +271,7 @@ namespace SC {
         if(!readField())return
         read()
         if(!valid(draft))return label("error","Check polynomial permutations, coverage, parent cycles, rhythm amounts, immediate dependencies and ranges. Keep two musicians enabled.")
+        if(transition(score.pcs,draft.pcs,settings).reason)return label("error",intersectionText(score.pcs,draft.pcs))
         choose({title:"Orchestra edit",score:draft,family:2,weight:1,cost:0,detail:""})
         dialog.close()
       })
@@ -329,14 +339,17 @@ namespace SC {
     const forks=engine.snapshot.forks.slice().reverse()
     const displayed=result,preferences=engine.snapshot.preferences
     modal("Branching lab",`<p>${model()} · Seed ${seed} · Round ${round} · ${result.pool.length} valid proposals</p>
-      <fieldset><legend>Personality</legend><div class="config">
-      <label>Sentiment target <input id="targetMood" type="number" min="-100" max="100" required value="${settings.target??100}"></label>
+      <fieldset><legend>Harmonic transitions &middot; all models</legend>
+      <p>Changing the field requires shared pitches. Their intersection must score above 1/3 in the active preset.</p>
+      <div class="config">
       <button class="plain" id="loadMood">Import KComplexExplorer preset</button>
       <input type="file" accept=".json" id="moodFile" hidden>
       <button class="plain" id="useFifth">Use fifth</button></div>
       <p id="moodInfo">${esc(settings.preset?.name??"fifth")} &middot; ${fullName(score.pcs)} scores ${sentiment(score.pcs,settings).toFixed(3)}.
-      ${model()==="Sentiment"?"Current target "+(engine.effectiveSettings.target??100)+".":"Choose Sentiment in Perform to use these scores."}
-      Targets run from -100 through neutral 0 to +100. Scene targets override this setting.</p><div class="config">
+      </p></fieldset>
+      <fieldset><legend>Personality</legend>
+      <p>Only the Sentiment model ranks destinations by target (-100 to +100). Scene targets override this value.</p>
+      <div class="config"><label>Sentiment target <input id="targetMood" type="number" min="-100" max="100" required value="${settings.target??100}"></label>
       ${keys.map(k=>`<label>${fields[k]} <input type="number" id="opt${k}" min="${bounds[k][0]}" max="${bounds[k][1]}" value="${settings[k]}"></label>`).join("")}</div>
       <div class="actions"><button class="primary" id="update">Apply &amp; resample</button><button class="plain" id="resetOptions">Defaults</button>
       <button class="plain" id="preset">Save personality</button><button class="plain" id="restore">Load</button><input type="file" id="presetFile" accept=".json" hidden></div>
@@ -357,7 +370,7 @@ namespace SC {
       <p>Auto samples the displayed finalists. ${model()==="Uniform"?"Equal weights.":"Weight = exp(−cost / "+(.07+value("explore")*.0093).toFixed(3)+")."} Expand a proposal for features and cost contributions.</p>
       <div class="scroll"><table><thead><tr><th>Proposal</th><th>Change</th><th>Cost</th><th>Auto</th></tr></thead><tbody>
       ${[...result.choices,...result.pool.filter(m=>!result.choices.includes(m))].map(m=>`<tr><td><details><summary>${m.title}</summary>
-      ${fullName(m.score.pcs)} sentiment ${sentiment(m.score.pcs,settings).toFixed(4)}<br>${Object.entries(m.features!).map(([k,v])=>k+" "+v).join(", ")}<br>Cost · ${Object.entries(m.terms!).map(([k,v])=>k+" "+v.toFixed(3)).join(" + ")}</details></td>
+      ${fullName(m.score.pcs)} sentiment ${sentiment(m.score.pcs,settings).toFixed(4)}<br>${intersectionText(score.pcs,m.score.pcs)}<br>${Object.entries(m.features!).map(([k,v])=>k+" "+v).join(", ")}<br>Cost · ${Object.entries(m.terms!).map(([k,v])=>k+" "+v.toFixed(3)).join(" + ")}</details></td>
       <td>${esc(m.detail)}</td><td>${m.cost.toFixed(2)}</td><td>${result.choices.includes(m)?(100*m.weight/total).toFixed(1)+"%":"–"}</td></tr>`).join("")}</tbody></table></div>`)
     const read=()=>({...Object.fromEntries(keys.map(k=>[k,value("opt"+k)])),
       target:input("targetMood").valueAsNumber,preset:settings.preset}) as Settings
@@ -455,7 +468,7 @@ namespace SC {
       modal("Musical form",`<div class="config"><label><input type="checkbox" id="enableForm" ${f.enabled?"checked":""}> Enable form</label>
         <label><input type="checkbox" id="loopForm" ${f.loop?"checked":""}> Loop</label><b id="formLength"></b></div>
         <div id="timeline"></div>
-        <p>Leave Forte blank to continue the field. BPM 0 follows the transport. End values ramp by bar from first to last. Blank ends stay constant. Mood sets the Sentiment target (-100 to 100) for Auto within a scene. Blank inherits Lab.</p>
+        <p>Leave Forte blank to continue the field. BPM 0 follows the transport. End values ramp by bar from first to last. Blank ends stay constant. Mood sets the Sentiment target (-100 to 100) for Auto within a scene. Blank inherits Lab. If the intersection fails, the previous field continues.</p>
         <div id="scenes">${f.scenes.map((x,i)=>`<div class="config sceneRow" style="border-left-color:var(--c${i%4})">
           <label>Name <input type="text" id="scene${i}" maxlength="24" value="${esc(x.name)}"></label>
           <label>Bars <input type="number" id="length${i}" min="1" max="1024" value="${x.bars}"></label>
@@ -489,7 +502,7 @@ namespace SC {
         f.scenes=[
           {name:"Origin",bars:8,forte:"6-20",bpm:48,density:95},
           {name:"Thin air",bars:4,forte:"4-z15A",bpm:36,density:45},
-          {name:"Reflection",bars:4,forte:"4-z29B.03",bpm:36,density:70},
+          {name:"Reflection",bars:4,forte:"4-z29B.02",bpm:36,density:70},
           {name:"Return",bars:8,forte:"6-20",bpm:48,density:110}]
         f.rules=emptyForm().rules
         f.rules[1].kind="Register";f.rules[2].kind="Euclidean";f.rules[3].kind="Lehmer"
@@ -503,7 +516,7 @@ namespace SC {
       }
       click("previewForm",()=>{
         if(!check())return
-        const test=new Conductor(score,seed)
+        const test=new Conductor(score,seed,[],0,model(),value("explore"),settings)
         test.setForm(f)
         previewBarsOnly(Array.from({length:4},()=>test.advance(false,rate(),tempoValue(),mix())))
       })

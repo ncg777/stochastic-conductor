@@ -66,23 +66,7 @@ namespace SC {
   export const operators:Operator[]=[harmony,rhythm,texture,register]
 
   export const defaults={limit:100,common:0,novelty:0,diversity:40,budget:40}
-  export interface SentimentPreset {name:string;scores:number[]}
   export type Settings=typeof defaults & {target?:number;preset?:SentimentPreset}
-  export function sentiment(pcs:number[],settings:Settings=defaults){
-    return (settings.preset?.scores??fifth)[mask(pcs)]
-  }
-  function validPreset(p:SentimentPreset){
-    return !!p&&typeof p.name==="string"&&p.name.trim().length>0&&p.name.length<=128&&
-      Array.isArray(p.scores)&&p.scores.length===4096&&p.scores.every(x=>Number.isFinite(x)&&Math.abs(x)<=1)
-  }
-  export function importSentiment(data:any):SentimentPreset{
-    const p=data?.preset??data, table=p?.snapshot?.predictedSentimentScores
-    if(data?.schemaVersion!==1||p?.schemaVersion!==1||!table||Object.keys(table).length!==4096)
-      throw Error("Expected a trained KComplexExplorer v1 preset with 4096 predictions.")
-    const preset={name:p.name,scores:Array.from({length:4096},(_,i)=>table[fullName(pitchesOf(i))])}
-    if(!validPreset(preset))throw Error("Check preset name, Forte rotations and score range.")
-    return preset
-  }
   export const bounds:Record<keyof typeof defaults,number[]>={limit:[0,100],common:[0,12],novelty:[0,16],diversity:[0,100],budget:[1,128]}
   export function settingsOK(x:Settings){
     return !!x&&(x.target===undefined||int(x.target,-100,100))&&
@@ -158,6 +142,8 @@ namespace SC {
       if(!valid(next))return reject("Invalid arrangement or range")
       if(seen.has(id))return reject("Duplicate or unchanged")
       seen.add(id)
+      const {reason}=transition(score.pcs,next.pcs,settings)
+      if(reason)return reject(reason)
       const f=features(score,next,past)
       if(f.common<settings.common)return reject("Common-tone minimum")
       if(cost*100>settings.limit)return reject("Change limit")

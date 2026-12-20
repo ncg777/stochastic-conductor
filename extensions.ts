@@ -59,7 +59,7 @@ namespace SC {
             changeField(next,pcs)
             const f=features(score,next,history)
             const cost=(pcs.length+score.pcs.length-2*f.common)/12
-            if(valid(next)&&f.common>=q.settings.common&&cost>0&&cost*100<=q.settings.limit&&
+            if(valid(next)&&!transition(score.pcs,pcs,q.settings).reason&&f.common>=q.settings.common&&cost>0&&cost*100<=q.settings.limit&&
               !(q.settings.novelty&&history.slice(-q.settings.novelty).some(s=>mask(s.pcs)===mask(pcs)))){
               move={...move,title:"Index "+fullName(pcs),detail:pcs.join(" "),family:0,score:next,cost,features:f}
               break
@@ -74,7 +74,7 @@ namespace SC {
           const mutations=propose(move.score,q.seed+step+i,history,q.model,q.explore,q.settings,q.revision,q.preferences).pool
           for(const mutant of mutations.slice(0,8)){
             const f=features(score,mutant.score,history)
-            if(f.common>=q.settings.common&&mutant.cost<move.cost&&JSON.stringify(mutant.score)!==JSON.stringify(score))
+            if(!transition(score.pcs,mutant.score.pcs,q.settings).reason&&f.common>=q.settings.common&&mutant.cost<move.cost&&JSON.stringify(mutant.score)!==JSON.stringify(score))
               move={...mutant,revision:q.revision,title:"Mutation · "+mutant.title}
           }
         }

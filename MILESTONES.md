@@ -16,7 +16,7 @@ These are independently testable increments beyond the original five phases. Eac
 
 ## Play a first performance
 
-1. Open Form, load **6-20 excursion**, then apply. This loads 24 bars at 48 and 36 BPM. The starting fields are 6-20, 4-z15A, 4-z29B.03 and 6-20.
+1. Open Form, load **6-20 excursion**, then apply. This loads 24 bars at 48 and 36 BPM. The starting fields are 6-20, 4-z15A, 4-z29B.02 and 6-20.
 2. Turn Auto off to hear the specified arrivals without intervening proposals. Press Space. Enable Auto for variations between arrivals. Try the Novelty model and a four-bar decision interval.
 3. Select Tree. Choose a colored first move or one of its descendants. Hear auditions the selected sequence. Conduct commits it. An intervening live decision invalidates the old tree. Reopen Tree to refresh.
 4. Bookmark a score and save a Session. Loading restores the scores, bookmark list, form, mapping and preferences. The timeline restarts. MIDI devices and clock transmission require explicit selection.
@@ -47,11 +47,15 @@ For unequal rows, set **Row sizes** to four positive counts in matrix order. For
 
 The bundled fifth table stores the 4,096 raw predictions from `fifth.kcomplex-preset.json` by pitch mask. Each canonical Forte key includes the rotation and any A/B suffix. Import reads `preset.snapshot.predictedSentimentScores` and requires a complete table of finite numbers in [-1, 1]. Labels, model weights and training history stay outside the instrument. Imported personalities and sessions include the custom name and predictions.
 
-For prediction s and target T, the proposal cost is `abs(s - T/100) + 0.15 * operatorCost`. The first finalist comes from harmony when possible. The others compete across all remaining families using the usual exploration and diversity settings. Auto samples the finalists by weight. Open a proposal in Lab to see the score and cost contributions. Scores reflect the preset's preferences for pitch collections. Changes to rhythm, register or orchestration alone keep the same prediction.
+All models share one transition rule. For distinct fields A and B, compute the bitwise intersection of their concrete pitch masks. Reject an empty intersection even though fifth gives the empty set +1. Otherwise require the intersection score to exceed 1/3, the positive class in KComplexExplorer. For example, 6-20.00 can move to 7-35.11 because their common field 4-20.04 scores +1, even though 7-35.11 scores about -0.862.
+
+The rule covers proposals, manual changes, recalled scores, each path edge and scene arrivals. A rejected arrival keeps the current field while the scene clock and arrangement continue. Unchanged fields, isolated draft previews, initial session loading and recorded playback do not require a transition check.
+
+For the Sentiment model only, given destination prediction s and target T, the proposal cost is `abs(s - T/100) + 0.15 * operatorCost`. The first finalist comes from harmony when possible. The others compete across all remaining families using the usual exploration and diversity settings. Auto samples the finalists by weight. Open a proposal in Lab to see the score and cost contributions. Scores reflect the preset's preferences for pitch collections. Changes to rhythm, register or orchestration alone keep the same prediction.
 
 ## Timing and precedence
 
-Mood overrides the Lab target for the duration of a scene. A blank restores the Lab value. Explicit arrivals still take priority. Optional end tempo and density interpolate linearly at bar boundaries, rounded to integers. The first bar uses the starting values and the last reaches the endpoints. A single bar uses only the start. An inherited starting tempo tracks the transport.
+Mood overrides the Lab target for the duration of a scene. A blank restores the Lab value. Allowed explicit arrivals still take priority. Optional end tempo and density interpolate linearly at bar boundaries, rounded to integers. The first bar uses the starting values and the last reaches the endpoints. A single bar uses only the start. An inherited starting tempo tracks the transport.
 
 Applying a form restarts its own timeline on the next planned bar and clears queued choices. A scene sets the field at entry. If existing row masks cannot cover the destination, all sections receive the full field. BPM 0 inherits the transport. Density multiplies each section's activity and clips to 20–100. A one-shot form stops scheduling arrivals after its final bar. Section rules continue until disabled.
 

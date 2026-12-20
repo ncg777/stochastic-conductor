@@ -75,7 +75,12 @@ namespace SC {
     private path:Move[]=[]
     private wait=false
     follow(path:Move[],wait:boolean){
-      if(path.length>7||path.some(m=>!valid(m.score)))throw Error("Invalid continuation")
+      let previous=this.pending?.score??this.score
+      if(path.length>7)throw Error("Invalid continuation")
+      for(const m of path){
+        if(!valid(m.score)||transition(previous.pcs,m.score.pcs,this.settings).reason)throw Error("Invalid continuation")
+        previous=m.score
+      }
       this.path=path.slice();this.wait=wait
     }
     cancel(){this.learnPending=false;this.pending=undefined;this.path=[];this.wait=false}
@@ -88,7 +93,7 @@ namespace SC {
       this.setTarget(sceneAt(this.form,0)?.scene.target)
     }
     choose(m:Move,live:boolean){
-      if(m.revision!==undefined&&m.revision!==this.revision||!valid(m.score))return false
+      if(m.revision!==undefined&&m.revision!==this.revision||!valid(m.score)||transition(this.score.pcs,m.score.pcs,this.settings).reason)return false
       this.path=[];this.wait=false
       this.learnPending=this.preferences.enabled&&this.result.choices.includes(m)
       if(live)this.pending=this.pending===m?undefined:m
@@ -126,7 +131,12 @@ namespace SC {
         this.commit(move)
         this.path=rest
       }
-      else if(running&&cue?.offset===0)this.commit(destination(this.score,cue.scene))
+      else if(running&&cue?.offset===0){
+        const arrival=destination(this.score,cue.scene)
+        const {reason}=transition(this.score.pcs,arrival.score.pcs,this.settings)
+        if(reason)this.move="Scene held - "+reason
+        else this.commit(arrival)
+      }
       else if(!this.hold&&auto&&this.age>=rate&&this.result.choices.length)
         this.commit(sample(this.result.choices,random(this.seed^Math.imul(this.bar,104729))))
       const arranged=orchestrate(this.score,this.form,pos,this.seed)

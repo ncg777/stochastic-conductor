@@ -14,6 +14,8 @@ See [MILESTONES.md](MILESTONES.md) for milestones 6–14, worked examples, contr
 
 ## Conduct by sentiment
 
+Every branching model uses the active KComplexExplorer preset to check harmonic transitions. When the field changes, its intersection with the current field must be nonempty and score above 1/3. Configure shows the shared Forte number and verdict before you apply an edit. Lab explains rejections. You can use Uniform, Novelty, Continuity or Boltzmann to rank the permitted moves without a destination sentiment target.
+
 New performances start with **Sentiment** and the **fifth** KComplexExplorer preset. Open **Lab**, set **Sentiment target** from -100 to +100 and choose **Apply & resample**. The default +100 favors high predictions. Zero favors neutral predictions. Individual Forte rotations can score differently. In fifth, `6-20.00` scores +1 and `7-35.11` scores about -0.862.
 
 Try a three-scene form with Mood values +100, 0 and -100. Enable Auto and use a decision interval shorter than each scene. Leave Forte blank for the later scenes to let the conductor choose the harmony. Use **End BPM** and **End density** to shape each transition.
